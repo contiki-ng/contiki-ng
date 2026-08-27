@@ -663,13 +663,35 @@ tsch_associate(const struct input_packet *input_eb, rtimer_clock_t timestamp)
   }
 
   /* TSCH timeslot timing */
-  for(i = 0; i < tsch_ts_elements_count; i++) {
-    if(ies.ie_tsch_timeslot_id == 0) {
+  if(ies.ie_tsch_timeslot_id == 0) {
+    for(i = 0; i < tsch_ts_elements_count; i++) {
       tsch_timing_us[i] = tsch_default_timing_us[i];
-    } else {
-      tsch_timing_us[i] = ies.ie_tsch_timeslot[i];
+      tsch_timing[i] = US_TO_RTIMERTICKS(tsch_timing_us[i]);
     }
-    tsch_timing[i] = US_TO_RTIMERTICKS(tsch_timing_us[i]);
+  } else {
+    /*
+     * A nonzero template ID names a template that the EB has to carry as
+     * well, as there is no table of predefined templates to resolve the ID
+     * against. The one-octet form of the IE leaves every value at zero, so
+     * validating the template also rejects an ID that arrives without one.
+     * Convert in 64 bits: the platforms' US_TO_RTIMERTICKS() multiply in
+     * 32-bit signed arithmetic, which overflows for long advertised values.
+     */
+    tsch_timeslot_timing_ticks timing;
+
+    for(i = 0; i < tsch_ts_elements_count; i++) {
+      timing[i] = (rtimer_clock_t)(((uint64_t)ies.ie_tsch_timeslot[i]
+                                    * RTIMER_SECOND + 500000) / 1000000);
+    }
+    if(!tsch_slot_operation_timing_is_valid(timing, input_eb->len)) {
+      LOG_ERR("! parse_eb: invalid timeslot template %u\n",
+              ies.ie_tsch_timeslot_id);
+      return 0;
+    }
+    for(i = 0; i < tsch_ts_elements_count; i++) {
+      tsch_timing_us[i] = ies.ie_tsch_timeslot[i];
+      tsch_timing[i] = timing[i];
+    }
   }
 
   /* TSCH hopping sequence */

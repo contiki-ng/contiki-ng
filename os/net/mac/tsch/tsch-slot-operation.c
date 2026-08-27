@@ -271,6 +271,81 @@ tsch_calculate_channel(struct tsch_asn_t *asn, uint16_t channel_offset)
 }
 
 /*---------------------------------------------------------------------------*/
+int
+tsch_slot_operation_timing_is_valid(const rtimer_clock_t *timing,
+                                    uint16_t frame_len)
+{
+  uint32_t slot_len = timing[tsch_ts_timeslot_length];
+
+  /*
+   * A template that cannot carry the frame it arrived in is not one any
+   * peer operates on. Requiring that also keeps the slot length well clear
+   * of zero ticks, which the slot loop would never advance by, and of a
+   * few ticks, which would run the slot operation back to back.
+   */
+  if(timing[tsch_ts_max_tx] < TSCH_PACKET_DURATION(frame_len)) {
+    return 0;
+  }
+
+  /*
+   * The radio is started at these offsets less the radio delay and the
+   * guard time, which tsch_schedule_slot_operation() subtracts once more
+   * when checking for a missed deadline. A smaller offset wraps around to a
+   * deadline that looks to be in the future but has passed, and the rtimer
+   * of some platforms only fires once its counter has wrapped as well.
+   */
+  if(timing[tsch_ts_tx_offset] < RADIO_DELAY_BEFORE_TX + 2 * RTIMER_GUARD
+     || timing[tsch_ts_rx_offset] < RADIO_DELAY_BEFORE_RX + 2 * RTIMER_GUARD) {
+    return 0;
+  }
+
+  /*
+   * The same holds for the acknowledgment, which is scheduled at these
+   * delays after the end of the frame, less the same radio delay and guard
+   * time.
+   */
+  if(timing[tsch_ts_tx_ack_delay] < RADIO_DELAY_BEFORE_TX + 2 * RTIMER_GUARD
+     || timing[tsch_ts_rx_ack_delay]
+        < RADIO_DELAY_BEFORE_RX + 2 * RTIMER_GUARD) {
+    return 0;
+  }
+#if TSCH_CCA_ENABLED
+  /*
+   * A transmission follows the end of CCA, so it starts late when CCA ends
+   * after the TX offset less the radio delay. Small delays are absorbed by
+   * the receiver's guard time, as with the default templates on some
+   * platforms, so require only that the frame is on air before the
+   * receiver stops listening.
+   */
+  if(timing[tsch_ts_cca_offset] < 2 * RTIMER_GUARD
+     || (uint32_t)timing[tsch_ts_cca_offset] + timing[tsch_ts_cca]
+        + RADIO_DELAY_BEFORE_TX
+        > (uint32_t)timing[tsch_ts_rx_offset] + timing[tsch_ts_rx_wait]) {
+    return 0;
+  }
+#endif /* TSCH_CCA_ENABLED */
+
+  /* A transmission and the acknowledgment sent for it fit in the slot */
+  if((uint32_t)timing[tsch_ts_tx_offset] + timing[tsch_ts_max_tx]
+     + timing[tsch_ts_tx_ack_delay] + timing[tsch_ts_max_ack] > slot_len) {
+    return 0;
+  }
+
+  /* So does the time the transmitter waits for that acknowledgment */
+  if((uint32_t)timing[tsch_ts_tx_offset] + timing[tsch_ts_max_tx]
+     + timing[tsch_ts_rx_ack_delay] + timing[tsch_ts_ack_wait] > slot_len) {
+    return 0;
+  }
+
+  /* And a reception starting as late as the guard time allows */
+  if((uint32_t)timing[tsch_ts_rx_offset] + timing[tsch_ts_rx_wait]
+     + timing[tsch_ts_max_tx] > slot_len) {
+    return 0;
+  }
+
+  return 1;
+}
+/*---------------------------------------------------------------------------*/
 /* Timing utility functions */
 
 /* Checks if the current time has passed a ref time + offset. Assumes
