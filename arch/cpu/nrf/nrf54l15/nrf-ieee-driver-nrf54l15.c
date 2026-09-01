@@ -36,7 +36,7 @@
 #define FRAME_ACK_REQUEST_BIT 0x20
 
 /* Default radio parameters */
-#define DEFAULT_CHANNEL     26
+#define DEFAULT_CHANNEL     IEEE802154_DEFAULT_CHANNEL
 #define DEFAULT_TX_POWER    0 /* dBm */
 
 /* Use the radio timer's microsecond clock so timeouts match the nRF 802154
@@ -318,17 +318,18 @@ transmit(unsigned short transmit_len)
   }
 
   if(tx_error == NRF_802154_TX_ERROR_NO_ACK) {
-    LOG_WARN("TX failed: no ACK\n");
+    /* The MAC layer retries and reports the outcome. */
+    LOG_DBG("TX attempt failed: no ACK\n");
     return RADIO_TX_NOACK;
   }
 
   if(tx_error == NRF_802154_TX_ERROR_INVALID_ACK) {
-    LOG_WARN("TX failed: invalid ACK\n");
+    LOG_DBG("TX attempt failed: invalid ACK\n");
     return RADIO_TX_NOACK;
   }
 
   if(tx_error == NRF_802154_TX_ERROR_BUSY_CHANNEL) {
-    LOG_WARN("TX failed: busy channel\n");
+    LOG_DBG("TX attempt failed: busy channel\n");
     return RADIO_TX_COLLISION;
   }
 
@@ -699,7 +700,7 @@ PROCESS_THREAD(nrf54l15_radio_process, ev, data)
       rx_fail_count = 0;
     }
     if(tx_fail_count > 0) {
-      LOG_WARN("TX failed %" PRIu32 " times\n", tx_fail_count);
+      LOG_DBG("TX attempts failed %" PRIu32 " times\n", tx_fail_count);
       tx_fail_count = 0;
     }
 
