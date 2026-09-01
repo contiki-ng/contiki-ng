@@ -67,7 +67,7 @@ typedef struct HardFault_stack { /**< HardFault Stack */
 /*
  * Crash info saved to .noinit RAM — survives NVIC_SystemReset().
  * The startup code does not zero .noinit, so the magic value persists.
- * At boot, the radio driver checks this and prints the crash dump.
+ * At boot, the platform (platform.c) checks this and prints the crash dump.
  */
 #define CRASH_MAGIC 0xDEADF007UL
 #define HF_CANARY_VALUE 0xFA17FA17UL
@@ -177,6 +177,54 @@ hardfault_print_saved_crash(void)
 #undef FAULT_PUTS
 }
 /*---------------------------------------------------------------------------*/
+/* Fault reports use dbg_putchar: it works on every nRF board, and
+   nothing else may be assumed to work here. */
+extern int dbg_putchar(int c);
+
+static void
+fault_put_str(const char *s)
+{
+  while(*s) {
+    dbg_putchar(*s++);
+  }
+}
+/*---------------------------------------------------------------------------*/
+/* Print the label followed by the value in hex. */
+static void
+fault_put_field(const char *label, uint32_t v)
+{
+  static const char hex[] = "0123456789abcdef";
+
+  fault_put_str(label);
+  for(int s = 28; s >= 0; s -= 4) {
+    dbg_putchar(hex[(v >> s) & 0xf]);
+  }
+}
+/*---------------------------------------------------------------------------*/
+/* The exception frame of the faulting context. */
+static HardFault_stack_t *
+fault_frame(uint32_t *p_stack_address, uint32_t exc_return)
+{
+  (void)exc_return;
+  return (HardFault_stack_t *)p_stack_address;
+}
+/*---------------------------------------------------------------------------*/
+static uint32_t
+fault_cfsr(uint32_t exc_return)
+{
+  uint32_t cfsr = SCB->CFSR;
+
+  (void)exc_return;
+  return cfsr;
+}
+/*---------------------------------------------------------------------------*/
+static uint32_t
+fault_mmfar(uint32_t exc_return)
+{
+  (void)exc_return;
+  return SCB->MMFAR;
+}
+/*---------------------------------------------------------------------------*/
 /**
  * @brief Hard fault final handling
  *
@@ -191,32 +239,24 @@ HardFault_process()
  * @brief Hard fault c handler — saves crash info to .noinit RAM and resets.
  *
  * @param p_stack_address Pointer to hard fault stack
+ * @param exc_return The EXC_RETURN value of the fault
  */
 /* Canary to detect if HardFault_c_handler ever runs */
 __attribute__((section(".noinit"))) volatile uint32_t hf_canary;
 
 void
-HardFault_c_handler(uint32_t *p_stack_address)
+HardFault_c_handler(uint32_t *p_stack_address, uint32_t exc_return)
 {
-  extern int dbg_putchar(int c);
-  static const char hex[] = "0123456789abcdef";
-
   /* Write canary FIRST */
   hf_canary = HF_CANARY_VALUE;
 
-  /* Immediately print "HF!" via the platform debug putchar so this
-   * works on every nrf board, not just those with a uarte console. */
-  dbg_putchar('\n');
-  dbg_putchar('H');
-  dbg_putchar('F');
-  dbg_putchar('!');
-  dbg_putchar(' ');
+  fault_put_str("\nHF! ");
 
-  HardFault_stack_t *p_stack = (HardFault_stack_t *)p_stack_address;
+  HardFault_stack_t *p_stack = fault_frame(p_stack_address, exc_return);
 
-  crash_info.cfsr = SCB->CFSR;
+  crash_info.cfsr = fault_cfsr(exc_return);
   crash_info.hfsr = SCB->HFSR;
-  crash_info.mmfar = SCB->MMFAR;
+  crash_info.mmfar = fault_mmfar(exc_return);
   crash_info.bfar = SCB->BFAR;
 
   if(p_stack != NULL) {
@@ -228,39 +268,51 @@ HardFault_c_handler(uint32_t *p_stack_address)
     crash_info.r2  = p_stack->r2;
     crash_info.r3  = p_stack->r3;
     crash_info.r12 = p_stack->r12;
+  } else {
+    /* No frame to read: do not report the previous crash's registers. */
+    crash_info.pc = crash_info.lr = crash_info.psr = 0;
+    crash_info.r0 = crash_info.r1 = crash_info.r2 = crash_info.r3 = 0;
+    crash_info.r12 = 0;
   }
 
   /* Write magic last — signals that crash_info is valid */
   crash_info.magic = CRASH_MAGIC;
 
-  /* Print crash info via dbg_putchar so this works on every nrf board. */
-  {
-#define HF_PUTHEX(val) do { \
-    uint32_t _v = (val); \
-    for(int _s = 28; _s >= 0; _s -= 4) { \
-      dbg_putchar(hex[(_v >> _s) & 0xf]); \
-    } \
-  } while(0)
-    dbg_putchar('P');
-    dbg_putchar('C');
-    dbg_putchar('=');
-    HF_PUTHEX(crash_info.pc);
-    dbg_putchar(' ');
-    dbg_putchar('L');
-    dbg_putchar('R');
-    dbg_putchar('=');
-    HF_PUTHEX(crash_info.lr);
-    dbg_putchar(' ');
-    dbg_putchar('C');
-    dbg_putchar('F');
-    dbg_putchar('=');
-    HF_PUTHEX(crash_info.cfsr);
-    dbg_putchar('\n');
-#undef HF_PUTHEX
-  }
+  fault_put_field("PC=", crash_info.pc);
+  fault_put_field(" LR=", crash_info.lr);
+  fault_put_field(" CF=", crash_info.cfsr);
+  fault_put_field(" HF=", crash_info.hfsr);
+  dbg_putchar('\n');
 
   HardFault_process();
 }
+/*---------------------------------------------------------------------------*/
+/*
+ * Fault handler entry: r0 points at the faulting context's exception
+ * frame, r1 holds EXC_RETURN. Bit 2 of EXC_RETURN selects MSP or PSP;
+ * TrustZone adds encodings, so no single literal such as 0xFFFFFFFD
+ * identifies the stack. A main stack outside its area is reset to the
+ * top, and a frame on it is given up (r0 = 0).
+ */
+#define FAULT_STACK_CHECK(name)                      \
+    "   ldr   r1, =__StackTop                  \n" \
+    "   ldr   r2, =__StackLimit                \n" \
+    "   mrs   r3, MSP                          \n" \
+    "   cmp   r3, r1                           \n" \
+    "   bhi   " name "_MoveSP                  \n" \
+    "   cmp   r3, r2                           \n" \
+    "   bhi   " name "_Handler_Continue        \n" \
+    name "_MoveSP:                             \n" \
+    "   cmp   r0, r3                           \n" \
+    "   it    eq                               \n" \
+    "   moveq r0, #0                           \n" \
+    "   mov   SP, r1                           \n"
+#define FAULT_FRAME_SELECT(name)                     \
+    "   tst   lr, #4                           \n" \
+    "   ite   eq                               \n" \
+    "   mrseq r0, MSP                          \n" \
+    "   mrsne r0, PSP                          \n" \
+    FAULT_STACK_CHECK(name)
 /*---------------------------------------------------------------------------*/
 /**
  * @brief Hardfault handler
@@ -277,33 +329,9 @@ HardFault_Handler(void)
 {
   __ASM volatile (
     "   .syntax unified                        \n"
-
-    "   ldr   r0, =0xFFFFFFFD                  \n"
-    "   cmp   r0, lr                           \n"
-    "   bne   HardFault_Handler_ChooseMSP      \n"
-    /* Reading PSP into R0 */
-    "   mrs   r0, PSP                          \n"
-    "   b     HardFault_Handler_Continue       \n"
-    "HardFault_Handler_ChooseMSP:              \n"
-    /* Reading MSP into R0 */
-    "   mrs   r0, MSP                          \n"
-    /* -----------------------------------------------------------------
-     * If we have selected MSP check if we may use stack safetly.
-     * If not - reset the stack to the initial value. */
-    "   ldr   r1, =__StackTop                  \n"
-    "   ldr   r2, =__StackLimit                \n"
-
-    /* MSP is in the range of the stack area */
-    "   cmp   r0, r1                           \n"
-    "   bhi   HardFault_MoveSP                 \n"
-    "   cmp   r0, r2                           \n"
-    "   bhi   HardFault_Handler_Continue       \n"
-    /* ----------------------------------------------------------------- */
-    "HardFault_MoveSP:                         \n"
-    "   mov   SP, r1                           \n"
-    "   movs  r0, #0                           \n"
-
+    FAULT_FRAME_SELECT("HardFault")
     "HardFault_Handler_Continue:               \n"
+    "   mov r1, lr                             \n"
     "   ldr r3, =%0                            \n"
     "   bx r3                                  \n"
 
@@ -357,7 +385,49 @@ fault_print_and_reset(char f1, char f2)
   NVIC_SystemReset();
 }
 /*---------------------------------------------------------------------------*/
+#if NRF_HARDFAULT_HANDLER_EXTENDED
+static void
+BusFault_c_handler(uint32_t *p_stack_address, uint32_t exc_return)
+{
+  HardFault_stack_t *p_stack = fault_frame(p_stack_address, exc_return);
+  uint32_t cfsr = fault_cfsr(exc_return);
+
+  fault_put_field("\nBF! PC=", p_stack != NULL ? p_stack->pc : 0);
+  fault_put_field(" LR=", p_stack != NULL ? p_stack->lr : 0);
+  fault_put_field(" CF=", cfsr);
+  fault_put_field(" HF=", SCB->HFSR);
+  if(cfsr & SCB_CFSR_BFARVALID_Msk) {
+    fault_put_field(" BFAR=", SCB->BFAR);
+  }
+  if(cfsr & SCB_CFSR_MMARVALID_Msk) {
+    fault_put_field(" MMFAR=", fault_mmfar(exc_return));
+  }
+  dbg_putchar('\n');
+
+  for(volatile int i = 0; i < 50000; i++) {
+  }
+  NVIC_SystemReset();
+}
+/*---------------------------------------------------------------------------*/
+void BusFault_Handler(void) __attribute__((naked));
+void
+BusFault_Handler(void)
+{
+  __ASM volatile (
+    "   .syntax unified                        \n"
+    FAULT_FRAME_SELECT("BusFault")
+    "BusFault_Handler_Continue:                \n"
+    "   mov   r1, lr                           \n"
+    "   ldr   r3, =%0                          \n"
+    "   bx    r3                               \n"
+    "   .ltorg                                 \n"
+    : : "X" (BusFault_c_handler)
+  );
+}
+#else /* NRF_HARDFAULT_HANDLER_EXTENDED */
 void BusFault_Handler(void)       { fault_print_and_reset('B', 'F'); }
+#endif /* NRF_HARDFAULT_HANDLER_EXTENDED */
+/*---------------------------------------------------------------------------*/
 void UsageFault_Handler(void)     { fault_print_and_reset('U', 'F'); }
 void MemoryManagement_Handler(void) { fault_print_and_reset('M', 'M'); }
 #ifndef TRUSTZONE_SECURE
