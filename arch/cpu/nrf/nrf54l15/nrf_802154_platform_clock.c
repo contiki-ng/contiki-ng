@@ -41,6 +41,11 @@ nrf_802154_clock_init(void)
   lfclk_running = true; /* LFCLK already started by clock-arch.c */
   set_constant_latency(false);
 
+  /* Already started early by the radio driver's init(). */
+  if(hfclk_running) {
+    return;
+  }
+
   /* Pre-start HFXO + PLL while interrupts are still enabled, so the
    * GRTC clock tick ISR keeps running during the busy-wait. */
   NRF_CLOCK->EVENTS_XOSTARTED = 0;

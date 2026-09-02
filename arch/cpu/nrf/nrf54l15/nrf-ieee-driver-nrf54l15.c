@@ -18,7 +18,11 @@
 #include "net/mac/framer/frame802154.h"
 #include "sys/energest.h"
 #include "nrf_802154.h"
+#include "hal/nrf_radio.h"
+#include "hal/nrf_dppi.h"
 #include "nrf_802154_config.h"
+#include "nrf_802154_peripherals.h"
+#include "platform/nrf_802154_clock.h"
 #include "nrf.h"
 
 #include <string.h>
@@ -150,10 +154,44 @@ recover_to_receive_state(void)
   }
 }
 /*---------------------------------------------------------------------------*/
+static bool initialized;
+#define RADIO_DISABLE_TIMEOUT_US 1000
+/*---------------------------------------------------------------------------*/
 static int
 init(void)
 {
+  if(initialized) {
+    /* A second call leaves the running driver as it is. */
+    return 1;
+  }
+
   LOG_INFO("Initializing nrf_802154 radio driver\n");
+
+  /* A restart that does not reset the peripherals can leave the RADIO
+     active. Disable it so that nrf_802154 starts from an idle radio.
+     Ramping down needs the radio clocks, so start them first. */
+  nrf_802154_clock_init();
+  nrf_radio_int_disable(NRF_RADIO, 0xffffffff);
+  /* The library's DPPI chains may be armed too, and one ramps the radio
+     back up when it reaches DISABLED. Cut them and the shortcuts, as a
+     reset would. */
+  nrf_dppi_channels_disable(NRF_802154_DPPIC_INSTANCE,
+                            NRF_802154_DPPI_CHANNELS_USED_MASK);
+  nrf_radio_shorts_set(NRF_RADIO, 0);
+  nrf_radio_state_t state = nrf_radio_state_get(NRF_RADIO);
+  if(state != NRF_RADIO_STATE_DISABLED) {
+    LOG_WARN("RADIO active at boot (state %u), disabling\n", (unsigned)state);
+    nrf_radio_task_trigger(NRF_RADIO, NRF_RADIO_TASK_DISABLE);
+    /* Ramping down takes a few microseconds; give it a millisecond. */
+    for(unsigned i = 0; i < RADIO_DISABLE_TIMEOUT_US &&
+        nrf_radio_state_get(NRF_RADIO) != NRF_RADIO_STATE_DISABLED; i++) {
+      clock_delay_usec(1);
+    }
+    state = nrf_radio_state_get(NRF_RADIO);
+    if(state != NRF_RADIO_STATE_DISABLED) {
+      LOG_ERR("RADIO would not disable (state %u)\n", (unsigned)state);
+    }
+  }
 
   nrf_802154_init();
 
@@ -199,6 +237,7 @@ init(void)
 
   /* Start the radio process. */
   process_start(&nrf54l15_radio_process, NULL);
+  initialized = true;
 
   LOG_INFO("Radio initialized, channel %u, PAN 0x%04x\n",
            current_channel, IEEE802154_PANID);
