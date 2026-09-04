@@ -13,13 +13,17 @@
 #include "contiki.h"
 #include "dev/radio.h"
 #include "net/netstack.h"
+#include "sys/int-master.h"
 #include "net/packetbuf.h"
 #include "net/linkaddr.h"
 #include "net/mac/framer/frame802154.h"
 #include "sys/energest.h"
 #include "nrf_802154.h"
 #include "hal/nrf_radio.h"
+#include "hal/nrf_dppi.h"
+#include "hal/nrf_egu.h"
 #include "nrf_802154_config.h"
+#include "nrf_802154_peripherals.h"
 #include "platform/nrf_802154_clock.h"
 #include "nrf.h"
 
@@ -136,6 +140,39 @@ wait_for_flag(volatile bool *flag, uint64_t timeout_us)
   return *flag;
 }
 /*---------------------------------------------------------------------------*/
+/*
+ * This port's hfclk_start() reports the clock ready before it returns,
+ * so nrf_802154 initialises a receive twice and leaves the ramp-up DPPI
+ * chain (RADIO.DISABLED -> EGU -> RXEN) armed. It then fires after the
+ * first received frame, and a late CRCOK handler asserts on finding RX
+ * instead of DISABLED. Disable the stale channel, with interrupts masked
+ * so the library cannot arm it in between. Drop once the clock is
+ * reported ready after hfclk_start() returns.
+ */
+#define RAMP_UP_DPPI_CHANNEL NRF_802154_DPPI_EGU_TO_RADIO_RAMP_UP
+#define RAMP_UP_EGU_EVENT NRF_802154_EGU_RAMP_UP_EVENT
+static void
+disarm_stale_ramp_up(void)
+{
+  bool disarmed = false;
+  int_master_status_t status = int_master_read_and_disable();
+  nrf_radio_state_t state = nrf_radio_state_get(NRF_RADIO);
+
+  if((state == NRF_RADIO_STATE_RXRU || state == NRF_RADIO_STATE_RX) &&
+     nrf_dppi_channel_check(NRF_802154_DPPIC_INSTANCE,
+                            RAMP_UP_DPPI_CHANNEL) &&
+     !nrf_egu_event_check(NRF_802154_EGU_INSTANCE, RAMP_UP_EGU_EVENT)) {
+    nrf_dppi_channels_disable(NRF_802154_DPPIC_INSTANCE,
+                              1u << RAMP_UP_DPPI_CHANNEL);
+    disarmed = true;
+  }
+  int_master_status_set(status);
+
+  if(disarmed) {
+    LOG_DBG("Disarmed a stale ramp-up chain\n");
+  }
+}
+/*---------------------------------------------------------------------------*/
 static void
 recover_to_receive_state(void)
 {
@@ -150,6 +187,7 @@ recover_to_receive_state(void)
   if(!nrf_802154_receive()) {
     LOG_WARN("Failed to restore receive state\n");
   }
+  disarm_stale_ramp_up();
 }
 /*---------------------------------------------------------------------------*/
 static bool initialized;
@@ -247,6 +285,7 @@ on(void)
       LOG_WARN("Failed to enter receive state\n");
       return 0;
     }
+    disarm_stale_ramp_up();
     LOG_DBG("receive() returned, ticks=%lu\n", (unsigned long)clock_time());
     radio_is_on = true;
   }
