@@ -321,7 +321,7 @@ prepare(const void *payload, unsigned short payload_len)
 }
 /*---------------------------------------------------------------------------*/
 static int
-transmit(unsigned short transmit_len)
+do_transmit(unsigned short transmit_len)
 {
   nrf_802154_transmit_metadata_t metadata = {
     .frame_props = NRF_802154_TRANSMITTED_FRAME_PROPS_DEFAULT_INIT,
@@ -406,6 +406,19 @@ transmit(unsigned short transmit_len)
   return RADIO_TX_ERR;
 }
 /*---------------------------------------------------------------------------*/
+/* nrf_802154 stays in receive after a transmission; restore off. */
+static int
+transmit(unsigned short transmit_len)
+{
+  bool was_off = !radio_is_on;
+  int ret = do_transmit(transmit_len);
+
+  if(was_off) {
+    off();
+  }
+  return ret;
+}
+/*---------------------------------------------------------------------------*/
 static int
 send(const void *payload, unsigned short payload_len)
 {
@@ -455,7 +468,7 @@ radio_read(void *buf, unsigned short buf_len)
 }
 /*---------------------------------------------------------------------------*/
 static int
-channel_clear(void)
+do_channel_clear(void)
 {
   LOG_DBG("CCA\n");
 
@@ -479,6 +492,19 @@ channel_clear(void)
   }
 
   return cca_free ? 1 : 0;
+}
+/*---------------------------------------------------------------------------*/
+/* A CCA needs the receiver; like transmit(), restore the off state. */
+static int
+channel_clear(void)
+{
+  bool was_off = !radio_is_on;
+  int ret = do_channel_clear();
+
+  if(was_off) {
+    off();
+  }
+  return ret;
 }
 /*---------------------------------------------------------------------------*/
 static int
