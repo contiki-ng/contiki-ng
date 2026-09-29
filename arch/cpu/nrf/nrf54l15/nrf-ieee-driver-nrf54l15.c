@@ -310,7 +310,10 @@ off(void)
 {
   if(radio_is_on) {
     LOG_DBG("Radio OFF\n");
-    nrf_802154_sleep();
+    if(!nrf_802154_sleep()) {
+      LOG_WARN("Failed to enter sleep state\n");
+      return 0;
+    }
     ENERGEST_OFF(ENERGEST_TYPE_LISTEN);
     radio_is_on = false;
   }
@@ -334,7 +337,7 @@ prepare(const void *payload, unsigned short payload_len)
 }
 /*---------------------------------------------------------------------------*/
 static int
-transmit(unsigned short transmit_len)
+do_transmit(unsigned short transmit_len)
 {
   nrf_802154_transmit_metadata_t metadata = {
     .frame_props = NRF_802154_TRANSMITTED_FRAME_PROPS_DEFAULT_INIT,
@@ -345,8 +348,8 @@ transmit(unsigned short transmit_len)
   };
 
   /* Ensure the radio is in RX state — nrf_802154 requires this before TX. */
-  if(!radio_is_on) {
-    on();
+  if(!radio_is_on && !on()) {
+    return RADIO_TX_ERR;
   }
 
   LOG_DBG("TX %u bytes, ch=%u\n", tx_buf[0], nrf_802154_channel_get());
@@ -419,6 +422,19 @@ transmit(unsigned short transmit_len)
   return RADIO_TX_ERR;
 }
 /*---------------------------------------------------------------------------*/
+/* nrf_802154 stays in receive after a transmission; restore off. */
+static int
+transmit(unsigned short transmit_len)
+{
+  bool was_off = !radio_is_on;
+  int ret = do_transmit(transmit_len);
+
+  if(was_off) {
+    off();
+  }
+  return ret;
+}
+/*---------------------------------------------------------------------------*/
 static int
 send(const void *payload, unsigned short payload_len)
 {
@@ -468,12 +484,12 @@ radio_read(void *buf, unsigned short buf_len)
 }
 /*---------------------------------------------------------------------------*/
 static int
-channel_clear(void)
+do_channel_clear(void)
 {
   LOG_DBG("CCA\n");
 
-  if(!radio_is_on) {
-    on();
+  if(!radio_is_on && !on()) {
+    return 0;
   }
 
   cca_done = false;
@@ -492,6 +508,19 @@ channel_clear(void)
   }
 
   return cca_free ? 1 : 0;
+}
+/*---------------------------------------------------------------------------*/
+/* A CCA needs the receiver; like transmit(), restore the off state. */
+static int
+channel_clear(void)
+{
+  bool was_off = !radio_is_on;
+  int ret = do_channel_clear();
+
+  if(was_off) {
+    off();
+  }
+  return ret;
 }
 /*---------------------------------------------------------------------------*/
 static int
@@ -575,12 +604,10 @@ set_value(radio_param_t param, radio_value_t value)
 {
   switch(param) {
   case RADIO_PARAM_POWER_MODE:
-    if(value == RADIO_POWER_MODE_ON) {
-      on();
-    } else {
-      off();
+    if(value == RADIO_POWER_MODE_ON ? on() : off()) {
+      return RADIO_RESULT_OK;
     }
-    return RADIO_RESULT_OK;
+    return RADIO_RESULT_ERROR;
 
   case RADIO_PARAM_CHANNEL:
     if(value < 11 || value > 26) {
