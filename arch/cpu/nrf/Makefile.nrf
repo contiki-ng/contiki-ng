@@ -251,9 +251,8 @@ ifeq ($(NRF_JLINK_UPLOAD),1)
 # target; the file-level default above must not select the device), or by
 # enumerating the attached devices of the right family. Skipped when
 # nrfutil is not installed - the upload recipe reports the missing tool
-# instead - and when the SoC makefile declares no device family
-# (e.g. nrf54l15, which overrides the upload rules with its own).
-ifneq ($(filter %.upload,$(MAKECMDGOALS)),)
+# instead - and when the SoC makefile declares no device family.
+ifneq ($(filter %.upload %.flash,$(MAKECMDGOALS)),)
   ifeq ($(NRF_UPLOAD_SN),)
     ifneq ($(NRF_DEVICE_FAMILY),)
       ifeq ($(origin PORT),command line)
