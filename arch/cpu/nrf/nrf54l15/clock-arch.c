@@ -25,6 +25,7 @@
  */
 #include "nrfx_grtc.h"
 #include "sys/etimer.h"
+#include "sys/int-master.h"
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -368,8 +369,12 @@ clock_arch_check_and_recover(void)
     recover_count++;
     idle_count = 0;
 
-    /* Try to force-reschedule */
+    /* Try to force-reschedule. The tick interrupt must not run between
+       reading the counter and writing the compare, or the write would
+       replace its newer deadline with an older one. */
+    int_master_status_t status = int_master_read_and_disable();
     schedule_next_tick();
+    int_master_status_set(status);
   }
 }
 /*---------------------------------------------------------------------------*/
