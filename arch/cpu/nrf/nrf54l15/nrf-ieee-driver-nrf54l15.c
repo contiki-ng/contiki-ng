@@ -445,40 +445,44 @@ send(const void *payload, unsigned short payload_len)
 static int
 radio_read(void *buf, unsigned short buf_len)
 {
+  /* Claim the frame with interrupts masked; the RX ISR writes the ring. */
+  int_master_status_t status = int_master_read_and_disable();
+
   if(rx_tail == rx_head) {
+    int_master_status_set(status);
     return 0; /* No pending frames */
   }
 
   uint8_t idx = rx_tail % RX_BUF_COUNT;
   uint8_t *p_data = rx_bufs[idx];
+  int8_t rssi = rx_rssi[idx];
+  uint8_t lqi = rx_lqi[idx];
 
-  if(p_data == NULL) {
-    rx_tail++;
-    return 0;
-  }
-
-  /* p_data[0] = PHR (length including FCS).
-   * Actual payload length = PHR - FCS(2). */
-  uint8_t frame_len = p_data[0];
-  uint8_t payload_len = frame_len - 2; /* Subtract FCS */
-
-  if(payload_len > buf_len) {
-    payload_len = buf_len;
-  }
-
-  memcpy(buf, &p_data[1], payload_len);
-
-  /* Store RSSI and LQI in packetbuf attributes. */
-  packetbuf_set_attr(PACKETBUF_ATTR_RSSI, rx_rssi[idx]);
-  packetbuf_set_attr(PACKETBUF_ATTR_LINK_QUALITY, rx_lqi[idx]);
-
-  /* Free the buffer back to the nrf_802154 driver. */
-  nrf_802154_buffer_free_raw(p_data);
   rx_bufs[idx] = NULL;
   rx_tail++;
+  int_master_status_set(status);
 
-  LOG_DBG("RX %u bytes, RSSI %d, LQI %u\n", payload_len,
-          rx_rssi[idx], rx_lqi[idx]);
+  uint8_t payload_len = 0;
+
+  if(p_data != NULL) {
+    /* p_data[0] = PHR (length including FCS).
+     * Actual payload length = PHR - FCS(2). */
+    payload_len = p_data[0] - 2; /* Subtract FCS */
+    if(payload_len > buf_len) {
+      payload_len = buf_len;
+    }
+
+    memcpy(buf, &p_data[1], payload_len);
+
+    /* Store RSSI and LQI in packetbuf attributes. */
+    packetbuf_set_attr(PACKETBUF_ATTR_RSSI, rssi);
+    packetbuf_set_attr(PACKETBUF_ATTR_LINK_QUALITY, lqi);
+
+    /* Free the buffer back to the nrf_802154 driver. */
+    nrf_802154_buffer_free_raw(p_data);
+
+    LOG_DBG("RX %u bytes, RSSI %d, LQI %u\n", payload_len, rssi, lqi);
+  }
 
   return payload_len;
 }
