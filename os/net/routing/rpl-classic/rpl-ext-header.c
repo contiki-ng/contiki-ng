@@ -475,8 +475,8 @@ static int
 insert_srh_header(void)
 {
   /* Implementation of RFC6554. */
-  uint8_t path_len;
-  uint8_t ext_len;
+  uint16_t path_len;
+  uint16_t ext_len;
   uint8_t cmpri, cmpre; /* ComprI and ComprE fields of the RPL Source Routing Header. */
   uint8_t *hop_ptr;
   uint8_t padding;
@@ -548,6 +548,12 @@ insert_srh_header(void)
     LOG_DBG_("\n");
     node = node->parent;
     path_len++;
+  }
+
+  /* Segments Left is one byte, and must count every address. */
+  if(path_len > UINT8_MAX) {
+    LOG_ERR("SRH not inserted: %u addresses are too many\n", path_len);
+    return 0;
   }
 
   /* Extension header length:

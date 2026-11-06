@@ -31,6 +31,9 @@
 #ifndef PROJECT_CONF_H_
 #define PROJECT_CONF_H_
 
+/* Room for the root, a and b, and chains of 32 and 257 nodes below it. */
+#define NETSTACK_MAX_ROUTE_ENTRIES 300
+
 #if ROUTING_CONF_RPL_CLASSIC
 #define RPL_CONF_WITH_NON_STORING 1
 #define RPL_CONF_MOP RPL_MOP_NON_STORING
