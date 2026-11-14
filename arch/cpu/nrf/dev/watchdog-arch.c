@@ -57,10 +57,20 @@
 #define WATCHDOG_ENABLE 1
 #endif
 
+/* SoCs with several WDTs set NRF_WATCHDOG_CONF_INSTANCE and enable
+   that instance in nrfx (NRFX_WDTn_ENABLED). */
+#ifdef NRF_WATCHDOG_CONF_INSTANCE
+#define NRF_WATCHDOG_INSTANCE NRF_WATCHDOG_CONF_INSTANCE
+#else
+#define NRF_WATCHDOG_INSTANCE 0
+#endif
+
 /*---------------------------------------------------------------------------*/
-static const nrfx_wdt_t wdt = NRFX_WDT_INSTANCE(0);
+static const nrfx_wdt_t wdt = NRFX_WDT_INSTANCE(NRF_WATCHDOG_INSTANCE);
 static nrfx_wdt_channel_id wdt_channel_id;
 static uint8_t wdt_initialized = 0;
+/* The watchdog was already running at boot, with its own reload requests. */
+static bool wdt_adopted;
 /*---------------------------------------------------------------------------*/
 /**
  * @brief WDT events handler.
@@ -81,9 +91,37 @@ wdt_event_handler(void)
 }
 #endif
 /*---------------------------------------------------------------------------*/
+/* Feed every reload request the running configuration enables: one
+   inherited across a soft reset may use more than this driver's one. */
+static void
+feed_adopted(void)
+{
+  for(uint8_t i = 0; i < NRF_WDT_CHANNEL_NUMBER; i++) {
+    if(nrf_wdt_request_status_check(wdt.p_reg, (nrf_wdt_rr_register_t)i)) {
+      nrf_wdt_reload_request_set(wdt.p_reg, (nrf_wdt_rr_register_t)i);
+    }
+  }
+}
+/*---------------------------------------------------------------------------*/
 void
 watchdog_init(void)
 {
+  /*
+   * A watchdog keeps running across a soft reset, and the nrfx calls
+   * below cannot reconfigure it. Feed it now, from watchdog_start() and
+   * from watchdog_periodic(), whether or not this firmware enables one.
+   * Its timeout is the previous firmware's, which the initialisation
+   * between watchdog_init() and the main loop must not exceed. The
+   * nRF5340's TrustZone secure world hands it to the normal world and
+   * must not touch it after that.
+   */
+#ifndef TRUSTZONE_SECURE
+  if(nrf_wdt_started_check(wdt.p_reg)) {
+    wdt_adopted = true;
+    feed_adopted();
+  }
+#endif /* TRUSTZONE_SECURE */
+
 #if !WATCHDOG_ENABLE
   return;
 #endif /* WATCHDOG_ENABLE */
@@ -112,6 +150,9 @@ watchdog_init(void)
 void
 watchdog_start(void)
 {
+  if(wdt_adopted) {
+    feed_adopted();
+  }
   if(wdt_initialized) {
     nrfx_wdt_enable(&wdt);
   }
@@ -120,9 +161,17 @@ watchdog_start(void)
 void
 watchdog_periodic(void)
 {
-  if(wdt_initialized) {
+  if(wdt_adopted) {
+    feed_adopted();
+  } else if(wdt_initialized) {
     nrfx_wdt_channel_feed(&wdt, wdt_channel_id);
   }
+}
+/*---------------------------------------------------------------------------*/
+void
+watchdog_stop(void)
+{
+  /* The watchdog is configured so that it cannot be stopped. */
 }
 /*---------------------------------------------------------------------------*/
 void
