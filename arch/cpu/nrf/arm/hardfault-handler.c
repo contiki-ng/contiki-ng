@@ -49,6 +49,10 @@
 
 #include "cmsis_compiler.h"
 #include "nrf.h"
+/* The normal world's RAM, for the extended handlers. */
+#if TRUSTZONE_SECURE && NRF_HARDFAULT_HANDLER_EXTENDED
+#include "region_defs.h"
+#endif
 
 /*---------------------------------------------------------------------------*/
 #if NRF_HARDFAULT_HANDLER_EXTENDED
@@ -206,6 +210,14 @@ static HardFault_stack_t *
 fault_frame(uint32_t *p_stack_address, uint32_t exc_return)
 {
   (void)exc_return;
+#if TRUSTZONE_SECURE
+  /* A secure frame (EXC_RETURN.S) lies above an additional state
+     context, the integrity signature and r4-r11, when DCRS is clear. */
+  if(p_stack_address != NULL && (exc_return & EXC_RETURN_S) &&
+     !(exc_return & EXC_RETURN_DCRS)) {
+    p_stack_address += 10;
+  }
+#endif
   return (HardFault_stack_t *)p_stack_address;
 }
 /*---------------------------------------------------------------------------*/
@@ -215,6 +227,14 @@ fault_cfsr(uint32_t exc_return)
   uint32_t cfsr = SCB->CFSR;
 
   (void)exc_return;
+#if TRUSTZONE_SECURE
+  if(!(exc_return & EXC_RETURN_S)) {
+    /* The MemManage and UsageFault status is banked: a normal-world
+       fault sets the normal world's, which goes with its MMFAR. */
+    cfsr = (cfsr & SCB_CFSR_BUSFAULTSR_Msk) |
+      (SCB_NS->CFSR & (SCB_CFSR_MEMFAULTSR_Msk | SCB_CFSR_USGFAULTSR_Msk));
+  }
+#endif
   return cfsr;
 }
 /*---------------------------------------------------------------------------*/
@@ -222,6 +242,11 @@ static uint32_t
 fault_mmfar(uint32_t exc_return)
 {
   (void)exc_return;
+#if TRUSTZONE_SECURE
+  if(!(exc_return & EXC_RETURN_S)) {
+    return SCB_NS->MMFAR;
+  }
+#endif
   return SCB->MMFAR;
 }
 /*---------------------------------------------------------------------------*/
@@ -289,10 +314,12 @@ HardFault_c_handler(uint32_t *p_stack_address, uint32_t exc_return)
 /*---------------------------------------------------------------------------*/
 /*
  * Fault handler entry: r0 points at the faulting context's exception
- * frame, r1 holds EXC_RETURN. Bit 2 of EXC_RETURN selects MSP or PSP;
- * TrustZone adds encodings, so no single literal such as 0xFFFFFFFD
- * identifies the stack. A main stack outside its area is reset to the
- * top, and a frame on it is given up (r0 = 0).
+ * frame, r1 holds EXC_RETURN. Bit 2 of EXC_RETURN selects MSP or PSP,
+ * so no single literal such as 0xFFFFFFFD identifies the stack. In a
+ * secure world, bit 6 clear means the normal world faulted: bit 2 is then
+ * the secure SPSEL, and a normal-world thread (bit 3) uses PSP_NS when
+ * CONTROL_NS.SPSEL is set, MSP_NS otherwise. A main stack outside its
+ * area is reset to the top, and a frame on it is given up (r0 = 0).
  */
 #define FAULT_STACK_CHECK(name)                      \
     "   ldr   r1, =__StackTop                  \n" \
@@ -307,12 +334,52 @@ HardFault_c_handler(uint32_t *p_stack_address, uint32_t exc_return)
     "   it    eq                               \n" \
     "   moveq r0, #0                           \n" \
     "   mov   SP, r1                           \n"
+#if TRUSTZONE_SECURE
+/* The lowest and highest start of a frame in the normal world's RAM. */
+__attribute__((used)) const uint32_t fault_ns_frame_first = NS_DATA_START;
+__attribute__((used)) const uint32_t fault_ns_frame_last =
+  NS_DATA_LIMIT + 1u - sizeof(HardFault_stack_t);
+#define FAULT_FRAME_SELECT(name)                     \
+    "   tst   lr, #0x40                        \n" \
+    "   beq   " name "_NsFrame                 \n" \
+    "   tst   lr, #4                           \n" \
+    "   ite   eq                               \n" \
+    "   mrseq r0, MSP                          \n" \
+    "   mrsne r0, PSP                          \n" \
+    "   b     " name "_CheckStack              \n" \
+    name "_NsFrame:                            \n" \
+    "   mrs   r0, MSP_NS                       \n" \
+    "   tst   lr, #8                           \n" \
+    "   beq   " name "_NsCheck                 \n" \
+    "   mrs   r1, CONTROL_NS                   \n" \
+    "   tst   r1, #2                           \n" \
+    "   it    ne                               \n" \
+    "   mrsne r0, PSP_NS                       \n" \
+    name "_NsCheck:                            \n" \
+    /* A normal-world frame is read only if all of it lies in the   \
+       normal world's RAM: the normal world chooses its stack pointer, \
+       and a read of other memory could fault in the handler or show \
+       secure data. */                                                 \
+    "   ldr   r1, =fault_ns_frame_first        \n" \
+    "   ldr   r1, [r1]                         \n" \
+    "   cmp   r0, r1                           \n" \
+    "   blo   " name "_NoFrame                 \n" \
+    "   ldr   r1, =fault_ns_frame_last         \n" \
+    "   ldr   r1, [r1]                         \n" \
+    "   cmp   r0, r1                           \n" \
+    "   bls   " name "_CheckStack              \n" \
+    name "_NoFrame:                            \n" \
+    "   movs  r0, #0                           \n" \
+    name "_CheckStack:                         \n" \
+    FAULT_STACK_CHECK(name)
+#else
 #define FAULT_FRAME_SELECT(name)                     \
     "   tst   lr, #4                           \n" \
     "   ite   eq                               \n" \
     "   mrseq r0, MSP                          \n" \
     "   mrsne r0, PSP                          \n" \
     FAULT_STACK_CHECK(name)
+#endif
 /*---------------------------------------------------------------------------*/
 /**
  * @brief Hardfault handler
