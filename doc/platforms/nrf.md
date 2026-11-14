@@ -319,8 +319,8 @@ synchronisation, so TSCH aborts during initialisation with:
 
     [ERR : TSCH] ! radio does not support getting last packet timestamp. Abort init.
 
-Use CSMA as the MAC layer (the default). Low-power modes, the watchdog driver,
-and the temperature sensor are also not yet supported on the nRF54L15.
+Use CSMA as the MAC layer (the default). Low-power modes and the temperature
+sensor are also not yet supported on the nRF54L15.
 
 #### FLPR coprocessor
 
