@@ -67,6 +67,7 @@ static int8_t rx_rssi[RX_BUF_COUNT];
 static uint8_t rx_lqi[RX_BUF_COUNT];
 static volatile uint8_t rx_head;  /* next slot to write into */
 static volatile uint8_t rx_tail;  /* next slot to read from */
+static volatile uint8_t rx_count; /* frames in the ring */
 
 /* TX completion state */
 static volatile bool tx_done;
@@ -261,6 +262,7 @@ init(void)
   /* Initialize RX buffer pointers. */
   rx_head = 0;
   rx_tail = 0;
+  rx_count = 0;
 
   radio_is_on = false;
 
@@ -432,18 +434,19 @@ radio_read(void *buf, unsigned short buf_len)
   /* Claim the frame with interrupts masked; the RX ISR writes the ring. */
   int_master_status_t status = int_master_read_and_disable();
 
-  if(rx_tail == rx_head) {
+  if(rx_count == 0) {
     int_master_status_set(status);
     return 0; /* No pending frames */
   }
 
-  uint8_t idx = rx_tail % RX_BUF_COUNT;
+  uint8_t idx = rx_tail;
   uint8_t *p_data = rx_bufs[idx];
   int8_t rssi = rx_rssi[idx];
   uint8_t lqi = rx_lqi[idx];
 
   rx_bufs[idx] = NULL;
-  rx_tail++;
+  rx_tail = (idx + 1) % RX_BUF_COUNT;
+  rx_count--;
   int_master_status_set(status);
 
   uint8_t payload_len = 0;
@@ -522,7 +525,7 @@ receiving_packet(void)
 static int
 pending_packet(void)
 {
-  return (rx_head != rx_tail) ? 1 : 0;
+  return rx_count != 0;
 }
 /*---------------------------------------------------------------------------*/
 static radio_result_t
@@ -678,22 +681,23 @@ void
 nrf_802154_received_timestamp_raw(uint8_t *p_data, int8_t power,
                                   uint8_t lqi, uint64_t time)
 {
-  uint8_t idx = rx_head % RX_BUF_COUNT;
+  uint8_t idx = rx_head;
 
-  if(((rx_head - rx_tail) & 0xFF) >= RX_BUF_COUNT) {
+  if(rx_count >= RX_BUF_COUNT) {
     /* RX buffer full -- drop the oldest frame. */
-    if(rx_bufs[rx_tail % RX_BUF_COUNT] != NULL) {
-      nrf_802154_buffer_free_raw(rx_bufs[rx_tail % RX_BUF_COUNT]);
-      rx_bufs[rx_tail % RX_BUF_COUNT] = NULL;
+    if(rx_bufs[rx_tail] != NULL) {
+      nrf_802154_buffer_free_raw(rx_bufs[rx_tail]);
+      rx_bufs[rx_tail] = NULL;
     }
-    rx_tail++;
-    idx = rx_head % RX_BUF_COUNT;
+    rx_tail = (rx_tail + 1) % RX_BUF_COUNT;
+    rx_count--;
   }
 
   rx_bufs[idx] = p_data;
   rx_rssi[idx] = power;
   rx_lqi[idx] = lqi;
-  rx_head++;
+  rx_head = (idx + 1) % RX_BUF_COUNT;
+  rx_count++;
 
   /* Signal the Contiki-NG process to deliver the frame. */
   process_poll(&nrf54l15_radio_process);
