@@ -424,7 +424,9 @@ transmit(unsigned short transmit_len)
 static int
 send(const void *payload, unsigned short payload_len)
 {
-  prepare(payload, payload_len);
+  if(prepare(payload, payload_len) != 0) {
+    return RADIO_TX_ERR;
+  }
   return transmit(payload_len);
 }
 /*---------------------------------------------------------------------------*/
