@@ -429,7 +429,16 @@ static int
 transmit(unsigned short transmit_len)
 {
   bool was_off = !radio_is_on;
-  int ret = do_transmit(transmit_len);
+  int ret;
+
+  /* prepare() refused such a frame, with a warning, and kept the
+     previous one. */
+  if(transmit_len > MAX_PAYLOAD_LEN) {
+    LOG_DBG("TX: too long (%u bytes)\n", transmit_len);
+    return RADIO_TX_ERR;
+  }
+
+  ret = do_transmit(transmit_len);
 
   if(was_off) {
     off();
@@ -440,7 +449,9 @@ transmit(unsigned short transmit_len)
 static int
 send(const void *payload, unsigned short payload_len)
 {
-  prepare(payload, payload_len);
+  if(prepare(payload, payload_len) != 0) {
+    return RADIO_TX_ERR;
+  }
   return transmit(payload_len);
 }
 /*---------------------------------------------------------------------------*/
