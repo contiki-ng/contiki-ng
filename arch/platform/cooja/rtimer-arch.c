@@ -53,39 +53,92 @@ int simRtimerPending;
 rtimer_clock_t simRtimerNextExpirationTime;
 rtimer_clock_t simRtimerCurrentTicks;
 
+#if COOJA_EXACT_BUSYWAIT
+/* Cooja reads simRtimerPending and simRtimerNextExpirationTime after each
+ * tick and wakes the mote at that time. With exact busy-waits they carry the
+ * earlier of the next rtimer and the deadline of a busy-wait in progress; the
+ * rtimer itself is kept here. */
+static int rt_pending;
+static rtimer_clock_t rt_next;
+static int bw_active;
+static rtimer_clock_t bw_deadline;
+
+static void
+export_wakeup(void)
+{
+  if(bw_active && RTIMER_CLOCK_LT(simRtimerCurrentTicks, bw_deadline)
+     && (!rt_pending || RTIMER_CLOCK_LT(bw_deadline, rt_next))) {
+    simRtimerNextExpirationTime = bw_deadline;
+    simRtimerPending = 1;
+  } else {
+    simRtimerNextExpirationTime = rt_next;
+    simRtimerPending = rt_pending;
+  }
+}
+/*---------------------------------------------------------------------------*/
+void
+cooja_busywait_yield(rtimer_clock_t deadline)
+{
+  /* Waits nest: the process thread runs only while the rtimer thread is not
+   * itself in a busy-wait, so the outer wait is restored on return. */
+  int prev_active = bw_active;
+  rtimer_clock_t prev_deadline = bw_deadline;
+
+  if(!bw_active || RTIMER_CLOCK_LT(deadline, bw_deadline)) {
+    bw_deadline = deadline;
+  }
+  bw_active = 1;
+  export_wakeup();
+  cooja_mt_yield();
+  bw_active = prev_active;
+  bw_deadline = prev_deadline;
+  export_wakeup();
+}
+#define RT_PENDING rt_pending
+#define RT_NEXT    rt_next
+#define RT_EXPORT() export_wakeup()
+#else
+#define RT_PENDING simRtimerPending
+#define RT_NEXT    simRtimerNextExpirationTime
+#define RT_EXPORT()
+#endif
+
 /*---------------------------------------------------------------------------*/
 void
 rtimer_arch_init(void)
 {
-  simRtimerNextExpirationTime = 0;
-  simRtimerPending = 0;
+  RT_NEXT = 0;
+  RT_PENDING = 0;
+  RT_EXPORT();
 }
 /*---------------------------------------------------------------------------*/
 void
 rtimer_arch_schedule(rtimer_clock_t t)
 {
-  simRtimerNextExpirationTime = t;
-  simRtimerPending = 1;
+  RT_NEXT = t;
+  RT_PENDING = 1;
+  RT_EXPORT();
 }
 /*---------------------------------------------------------------------------*/
 rtimer_clock_t
 rtimer_arch_next(void)
 {
-  return simRtimerNextExpirationTime;
+  return RT_NEXT;
 }
 /*---------------------------------------------------------------------------*/
 int
 rtimer_arch_pending(void)
 {
-  return simRtimerPending;
+  return RT_PENDING;
 }
 /*---------------------------------------------------------------------------*/
 int
 rtimer_arch_check(void)
 {
-  if (simRtimerCurrentTicks == simRtimerNextExpirationTime) {
+  if (simRtimerCurrentTicks == RT_NEXT) {
     /* Execute rtimer */
-    simRtimerPending = 0;
+    RT_PENDING = 0;
+    RT_EXPORT();
     rtimer_run_next();
     return 1;
   }
@@ -98,4 +151,3 @@ rtimer_arch_now(void)
   return simRtimerCurrentTicks;
 }
 /*---------------------------------------------------------------------------*/
-
