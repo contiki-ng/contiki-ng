@@ -108,8 +108,12 @@ mac_callback(void *ptr, int status, int transmissions)
      * confirmation, the same transaction will be used for retransmission as
      * long as it doesn't have timeout.
      */
-    if(current_state == SIXP_TRANS_STATE_REQUEST_SENDING) {
-      /* request case */
+    if(current_state == SIXP_TRANS_STATE_REQUEST_SENDING ||
+       current_state == SIXP_TRANS_STATE_INIT) {
+      /*
+       * request case; INIT means the MAC layer failed the request before
+       * sixtop_output() returned, and sixp_output() frees the transaction
+       */
       new_state = SIXP_TRANS_STATE_TERMINATING;
     } else {
       /* response or confirmation case: stay the same state */
@@ -509,6 +513,14 @@ sixp_output(sixp_pkt_type_t type, sixp_pkt_code_t code, uint8_t sfid,
         sixp_nbr_increment_next_seqno(nbr);
       }
       sixp_trans_transit_state(trans, SIXP_TRANS_STATE_REQUEST_SENDING);
+    } else if(state == SIXP_TRANS_STATE_TERMINATING &&
+              type == SIXP_PKT_TYPE_REQUEST) {
+      /*
+       * The MAC layer has already failed the request, inside
+       * sixtop_output(), and the SF has been told. Nothing was sent, so
+       * keep next_seqno and end the transaction now.
+       */
+      sixp_trans_free(trans);
     } else if(state == SIXP_TRANS_STATE_REQUEST_RECEIVED) {
       sixp_trans_transit_state(trans, SIXP_TRANS_STATE_RESPONSE_SENDING);
     } else if(state == SIXP_TRANS_STATE_RESPONSE_RECEIVED) {
