@@ -72,10 +72,12 @@ rpl_dag_root_print_links(const char *str)
   }
 }
 /*---------------------------------------------------------------------------*/
+static uip_ipaddr_t root_ipaddr;
+static uint8_t initialized = 0;
+/*---------------------------------------------------------------------------*/
 static void
 set_global_address(uip_ipaddr_t *prefix, uip_ipaddr_t *iid)
 {
-  static uip_ipaddr_t root_ipaddr;
   const uip_ipaddr_t *default_prefix;
   int i;
   uint8_t state;
@@ -112,11 +114,13 @@ set_global_address(uip_ipaddr_t *prefix, uip_ipaddr_t *iid)
 void
 rpl_dag_root_set_prefix(uip_ipaddr_t *prefix, uip_ipaddr_t *iid)
 {
-  static uint8_t initialized = 0;
-
   if(!initialized) {
     set_global_address(prefix, iid);
     initialized = 1;
+  } else if(uip_ds6_addr_lookup(&root_ipaddr) == NULL) {
+    /* Leaving the DAG removes the root's address. Add it back, so that the
+     * root can start again. */
+    uip_ds6_addr_add(&root_ipaddr, 0, ADDR_AUTOCONF);
   }
 }
 /*---------------------------------------------------------------------------*/
