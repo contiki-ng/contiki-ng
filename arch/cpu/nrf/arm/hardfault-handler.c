@@ -290,8 +290,11 @@ HardFault_c_handler(uint32_t *p_stack_address, uint32_t exc_return)
  * so no single literal such as 0xFFFFFFFD identifies the stack. In a
  * secure world, bit 6 clear means the normal world faulted: bit 2 is then
  * the secure SPSEL, and a normal-world thread (bit 3) uses PSP_NS when
- * CONTROL_NS.SPSEL is set, MSP_NS otherwise. A main stack outside its
- * area is reset to the top, and a frame on it is given up (r0 = 0).
+ * CONTROL_NS.SPSEL is set, MSP_NS otherwise. A frame on a process stack
+ * or on the normal world's stacks is read only if all of it lies in RAM
+ * that can hold it, below the main stack or in the normal world's RAM. A
+ * main stack outside its area is reset to the top, and a frame on it is
+ * given up (r0 = 0).
  */
 #define FAULT_STACK_CHECK(name)                      \
     "   ldr   r1, =__StackTop                  \n" \
@@ -306,20 +309,39 @@ HardFault_c_handler(uint32_t *p_stack_address, uint32_t exc_return)
     "   it    eq                               \n" \
     "   moveq r0, #0                           \n" \
     "   mov   SP, r1                           \n"
-#if TRUSTZONE_SECURE
-/* Operands: the C handler, and the lowest and highest start of a frame
-   in the normal world's RAM. */
-#define FAULT_ENTRY_OPERANDS(handler)                       \
-  "X" (handler), "i" (NS_DATA_START),                       \
-  "i" (NS_DATA_LIMIT + 1u - sizeof(HardFault_stack_t))
-#define FAULT_FRAME_SELECT(name)                     \
-    "   tst   lr, #0x40                        \n" \
-    "   beq   " name "_NsFrame                 \n" \
+/* The frame at r0 is given up unless it starts between r1 and r2. */
+#define FAULT_FRAME_CHECK(name)                      \
+    name "_InRam:                              \n" \
+    "   cmp   r0, r1                           \n" \
+    "   blo   " name "_NoFrame                 \n" \
+    "   cmp   r0, r2                           \n" \
+    "   bls   " name "_CheckStack              \n" \
+    name "_NoFrame:                            \n" \
+    "   movs  r0, #0                           \n" \
+    name "_CheckStack:                         \n" \
+    FAULT_STACK_CHECK(name)
+/* MSP or PSP by bit 2; the bounds of a frame on PSP in r1 and r2. */
+#define FAULT_PSP_BOUNDS(name, room)                 \
     "   tst   lr, #4                           \n" \
     "   ite   eq                               \n" \
     "   mrseq r0, MSP                          \n" \
     "   mrsne r0, PSP                          \n" \
-    "   b     " name "_CheckStack              \n" \
+    "   beq   " name "_CheckStack              \n" \
+    "   ldr   r1, =__data_start__              \n" \
+    "   ldr   r2, =__StackLimit - " room "     \n"
+#if TRUSTZONE_SECURE
+/* Operands: the C handler, the lowest and highest start of a frame in
+   the normal world's RAM, and the room a secure frame takes with an
+   additional state context. */
+#define FAULT_ENTRY_OPERANDS(handler)                       \
+  "X" (handler), "i" (NS_DATA_START),                       \
+  "i" (NS_DATA_LIMIT + 1u - sizeof(HardFault_stack_t)),     \
+  "i" (10 * 4 + sizeof(HardFault_stack_t))
+#define FAULT_FRAME_SELECT(name)                     \
+    "   tst   lr, #0x40                        \n" \
+    "   beq   " name "_NsFrame                 \n" \
+    FAULT_PSP_BOUNDS(name, "%c3")                    \
+    "   b     " name "_InRam                   \n" \
     name "_NsFrame:                            \n" \
     "   mrs   r0, MSP_NS                       \n" \
     "   tst   lr, #8                           \n" \
@@ -329,28 +351,18 @@ HardFault_c_handler(uint32_t *p_stack_address, uint32_t exc_return)
     "   it    ne                               \n" \
     "   mrsne r0, PSP_NS                       \n" \
     name "_NsCheck:                            \n" \
-    /* A normal-world frame is read only if all of it lies in the   \
-       normal world's RAM: the normal world chooses its stack pointer, \
-       and a read of other memory could fault in the handler or show \
-       secure data. */                                                 \
+    /* The normal world chooses its stack pointer, and a read of other \
+       memory could fault in the handler or show secure data. */      \
     "   ldr   r1, =%c1                         \n" \
-    "   cmp   r0, r1                           \n" \
-    "   blo   " name "_NoFrame                 \n" \
-    "   ldr   r1, =%c2                         \n" \
-    "   cmp   r0, r1                           \n" \
-    "   bls   " name "_CheckStack              \n" \
-    name "_NoFrame:                            \n" \
-    "   movs  r0, #0                           \n" \
-    name "_CheckStack:                         \n" \
-    FAULT_STACK_CHECK(name)
+    "   ldr   r2, =%c2                         \n" \
+    FAULT_FRAME_CHECK(name)
 #else
-#define FAULT_ENTRY_OPERANDS(handler) "X" (handler)
+/* Operands: the C handler, and the room a frame takes. */
+#define FAULT_ENTRY_OPERANDS(handler)                       \
+  "X" (handler), "i" (sizeof(HardFault_stack_t))
 #define FAULT_FRAME_SELECT(name)                     \
-    "   tst   lr, #4                           \n" \
-    "   ite   eq                               \n" \
-    "   mrseq r0, MSP                          \n" \
-    "   mrsne r0, PSP                          \n" \
-    FAULT_STACK_CHECK(name)
+    FAULT_PSP_BOUNDS(name, "%c1")                    \
+    FAULT_FRAME_CHECK(name)
 #endif
 /* The entry code of a fault handler: it calls the C handler with the
    frame and EXC_RETURN. */
