@@ -93,6 +93,10 @@ uiplib_ip6addrconv(const char *addrstr, uip_ip6addr_t *ipaddr)
     } else if(c == '.') {
       /* RFC 4291 mixed notation: trailing IPv4 dotted-decimal. */
       uip_ip4addr_t v4;
+      if(len > sizeof(uip_ip6addr_t) - sizeof(v4)) {
+        LOG_ERR("too large address\n");
+        return 0;
+      }
       if(uiplib_ip4addrconv(group_start, &v4) == 0) {
         return 0;
       }
