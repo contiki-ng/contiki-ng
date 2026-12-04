@@ -1393,7 +1393,8 @@ accept(uint8_t in)
   static uint16_t seq_val;
   static uint8_t S;
   static struct mpl_msg *mmiterptr;
-  static struct uip_ext_hdr *hptr;
+  static uint8_t *udp_hdr;
+  static uint8_t last_proto;
 
   LOG_INFO("Multicast I/O\n");
 
@@ -1449,6 +1450,18 @@ accept(uint8_t in)
   if(HBH_GET_V(lochbhmptr)) {
     /* The V bit MUST be zero otherwise we drop the message */
     LOG_ERR("Invalid V bit - dropping...\n");
+    return UIP_MCAST6_DROP;
+  }
+
+  /*
+   * The message is buffered from its UDP header on. Find it by walking
+   * the extension headers within the bytes of the packet, and drop a
+   * packet that does not end in UDP before any state is allocated for it.
+   */
+  udp_hdr = uipbuf_get_last_header(uip_buf, uip_len, &last_proto);
+  if(udp_hdr == NULL || last_proto != UIP_PROTO_UDP) {
+    LOG_ERR("Mcast I/O, no UDP header\n");
+    UIP_MCAST6_STATS_ADD(mcast_bad);
     return UIP_MCAST6_DROP;
   }
   /* Is this for a known seed and domain? */
@@ -1568,14 +1581,8 @@ accept(uint8_t in)
   }
 #endif
 
-  /* Find the start of the payload */
-  hptr = (struct uip_ext_hdr *)UIP_EXT_BUF;
-  while(hptr->next != UIP_PROTO_UDP) {
-    hptr = ((void *)hptr) + hptr->len * 8 + 8;
-  }
-  hptr = ((void *)hptr) + hptr->len * 8 + 8;
-  locmmptr->size = uip_len - UIP_IPH_LEN - uip_ext_len;
-  memcpy(&locmmptr->data, hptr, locmmptr->size);
+  locmmptr->size = uip_len - (udp_hdr - uip_buf);
+  memcpy(&locmmptr->data, udp_hdr, locmmptr->size);
   locmmptr->seq = seq_val;
   locmmptr->seed = locssptr;
   if(!trickle_timer_config(&locmmptr->tt,
