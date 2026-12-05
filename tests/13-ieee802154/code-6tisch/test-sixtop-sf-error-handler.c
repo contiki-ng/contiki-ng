@@ -54,6 +54,7 @@ static sixp_pkt_type_t returned_type;
 static sixp_pkt_code_t returned_code;
 static uint8_t returned_seqno;
 static linkaddr_t returned_peer_addr;
+static sixp_trans_t *timed_out_trans;
 
 static const linkaddr_t test_peer_addr = {
   {0x02, 0x00, 0xca, 0xfe, 0xc0, 0xca, 0xbe, 0xef}
@@ -513,8 +514,34 @@ UNIT_TEST(test_invalid_6p_rc)
   UNIT_TEST_END();
 }
 
+UNIT_TEST_REGISTER(test_timeout_on_initiator_req_sending,
+                   "test timeout on a trans in request_sending (initiator)");
+UNIT_TEST(test_timeout_on_initiator_req_sending)
+{
+  UNIT_TEST_BEGIN();
+
+  /*
+   * test_process sent a request and let its timeout expire before the MAC
+   * returned; the trans should wait for mac_callback to be freed
+   */
+  UNIT_TEST_ASSERT(sixp_trans_find(&test_peer_addr) == NULL);
+  UNIT_TEST_ASSERT(sixp_trans_get_state(timed_out_trans) ==
+                   SIXP_TRANS_STATE_WAIT_FREE);
+
+  /* call mac_callback, which is called by TSCH layer in a normal operation */
+  UNIT_TEST_ASSERT(error_handler_is_called == 0);
+  test_mac_invoke_sent_callback(MAC_TX_OK, 1);
+  UNIT_TEST_ASSERT(error_handler_is_called == 1);
+  UNIT_TEST_ASSERT(returned_err == SIXP_ERROR_TX_AFTER_TRANSACTION_TERMINATION);
+  UNIT_TEST_ASSERT(returned_code.value == SIXP_PKT_CMD_ADD);
+
+  UNIT_TEST_END();
+}
+
 PROCESS_THREAD(test_process, ev, data)
 {
+  static struct etimer et;
+
   PROCESS_BEGIN();
   printf("Run unit-test\n");
   printf("---\n");
@@ -531,6 +558,14 @@ PROCESS_THREAD(test_process, ev, data)
   UNIT_TEST_RUN(test_invalid_6p_type);
   UNIT_TEST_RUN(test_invalid_6p_cmd);
   UNIT_TEST_RUN(test_invalid_6p_rc);
+
+  /* let the timeout (0 for test_sf) expire while the request is sending */
+  test_setup();
+  send_request();
+  timed_out_trans = sixp_trans_find(&test_peer_addr);
+  etimer_set(&et, CLOCK_SECOND);
+  PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&et));
+  UNIT_TEST_RUN(test_timeout_on_initiator_req_sending);
 
   printf("=check-me= DONE\n");
   PROCESS_END();
