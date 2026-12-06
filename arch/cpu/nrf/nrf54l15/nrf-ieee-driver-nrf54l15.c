@@ -473,8 +473,8 @@ radio_read(void *buf, unsigned short buf_len)
 
   if(p_data != NULL) {
     /* p_data[0] = PHR (length including FCS).
-     * Actual payload length = PHR - FCS(2). */
-    payload_len = p_data[0] - 2; /* Subtract FCS */
+     * Actual payload length = PHR - FCS(2); a shorter frame is dropped. */
+    payload_len = p_data[0] < 2 ? 0 : p_data[0] - 2;
     if(payload_len > buf_len) {
       payload_len = buf_len;
     }
