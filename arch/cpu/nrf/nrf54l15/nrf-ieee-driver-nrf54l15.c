@@ -180,15 +180,17 @@ disarm_stale_ramp_up(void)
   }
 }
 /*---------------------------------------------------------------------------*/
+/* Stops the current operation and waits for its abort notification,
+   which sets the operation's done flag, then restores receive. */
 static void
-recover_to_receive_state(void)
+recover_to_receive_state(volatile bool *done)
 {
   if(!radio_is_on) {
     return;
   }
 
   if(nrf_802154_sleep()) {
-    (void)wait_for_flag(&tx_done, TX_ABORT_TIMEOUT_US);
+    (void)wait_for_flag(done, TX_ABORT_TIMEOUT_US);
   }
 
   if(!nrf_802154_receive()) {
@@ -373,7 +375,7 @@ do_transmit(unsigned short transmit_len)
     ENERGEST_SWITCH(ENERGEST_TYPE_TRANSMIT, ENERGEST_TYPE_LISTEN);
 
     if(tx_err == NRF_802154_TX_ERROR_BUSY_CHANNEL) {
-      recover_to_receive_state();
+      recover_to_receive_state(&tx_done);
       return RADIO_TX_COLLISION;
     }
 
@@ -493,7 +495,7 @@ radio_read(void *buf, unsigned short buf_len)
 }
 /*---------------------------------------------------------------------------*/
 static int
-do_channel_clear(void)
+do_channel_clear(bool was_off)
 {
   LOG_DBG("CCA\n");
 
@@ -512,7 +514,11 @@ do_channel_clear(void)
   /* Wait for CCA completion callback with timeout. */
   if(!wait_for_flag(&cca_done, CCA_DONE_TIMEOUT_US)) {
     LOG_WARN("CCA timeout\n");
-    recover_to_receive_state();
+    /* A radio that was off is switched off by channel_clear() instead,
+       which stops the CCA too. */
+    if(!was_off) {
+      recover_to_receive_state(&cca_done);
+    }
     return 0;
   }
 
@@ -524,7 +530,7 @@ static int
 channel_clear(void)
 {
   bool was_off = !radio_is_on;
-  int ret = do_channel_clear();
+  int ret = do_channel_clear(was_off);
 
   if(was_off) {
     off();
