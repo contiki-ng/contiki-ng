@@ -141,7 +141,13 @@ static struct {
   uint16_t token_len;
   uint8_t token[COAP_TOKEN_LEN];
   /* in the future also a timeout */
-} created;
+} created = {
+  /*
+   * No instance has been created yet. Zero would name instance 0 of the
+   * Security object, as if a request without a token had created it.
+   */
+  .instance_id = LWM2M_OBJECT_INSTANCE_NONE
+};
 
 COAP_HANDLER(lwm2m_handler, lwm2m_handler_callback);
 LIST(object_list);
