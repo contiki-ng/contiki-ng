@@ -1,3 +1,35 @@
+/*
+ * Copyright (c) 2026, zeetee1235.
+ * All rights reserved.
+ *
+ * Redistribution and use in source and binary forms, with or without
+ * modification, are permitted provided that the following conditions
+ * are met:
+ *
+ * 1. Redistributions of source code must retain the above copyright
+ *    notice, this list of conditions and the following disclaimer.
+ *
+ * 2. Redistributions in binary form must reproduce the above copyright
+ *    notice, this list of conditions and the following disclaimer in the
+ *    documentation and/or other materials provided with the distribution.
+ *
+ * 3. Neither the name of the copyright holder nor the names of its
+ *    contributors may be used to endorse or promote products derived
+ *    from this software without specific prior written permission.
+ *
+ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+ * ``AS IS'' AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+ * LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS
+ * FOR A PARTICULAR PURPOSE ARE DISCLAIMED.  IN NO EVENT SHALL THE
+ * COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT,
+ * INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+ * (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ * SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION)
+ * HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT,
+ * STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED
+ * OF THE POSSIBILITY OF SUCH DAMAGE.
+ */
 /**
  * \file
  *         Test that ND Router Advertisement prefix lengths are validated.
@@ -53,9 +85,9 @@ build_ra(uint8_t preflen)
   uip_buf[46] = 0x07;           /* Router lifetime 1800 */
   uip_buf[47] = 0x08;
 
-  /* Pad with a source link-layer address option so that the prefix
+  /* Pad with an unknown option so that the prefix
    * option ends exactly at the end of the packet. */
-  uip_buf[56] = 1;
+  uip_buf[56] = 253;
   uip_buf[57] = (RA_PREFIX_OPTION_OFFSET - 56) / 8;
 
   uip_buf[RA_PREFIX_OPTION_OFFSET] = 3;      /* Prefix Information */
@@ -101,6 +133,9 @@ UNIT_TEST_REGISTER(invalid_prefix_dropped, "a prefix longer than 128 bits is dro
 UNIT_TEST(invalid_prefix_dropped)
 {
   UNIT_TEST_BEGIN();
+  build_ra(129);
+  UNIT_TEST_ASSERT(uip_icmp6_input(ICMP6_RA, 0) == UIP_ICMP6_INPUT_SUCCESS);
+  UNIT_TEST_ASSERT(!stored_prefix_len(129));
   build_ra(255);
   UNIT_TEST_ASSERT(uip_icmp6_input(ICMP6_RA, 0) == UIP_ICMP6_INPUT_SUCCESS);
   UNIT_TEST_ASSERT(!stored_prefix_len(255));

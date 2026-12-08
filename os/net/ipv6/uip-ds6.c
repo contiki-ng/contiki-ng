@@ -233,6 +233,10 @@ uip_ds6_list_loop(uip_ds6_element_t *list, uint8_t size,
     return NOSPACE;
   }
 
+  if(ipaddrlen > sizeof(uip_ipaddr_t) * 8) {
+    return NOSPACE;
+  }
+
   *out_element = NULL;
 
   for(element = list;
@@ -339,6 +343,7 @@ uip_ds6_is_addr_onlink(uip_ipaddr_t *ipaddr)
   for(locprefix = uip_ds6_prefix_list;
       locprefix < uip_ds6_prefix_list + UIP_DS6_PREFIX_NB; locprefix++) {
     if(locprefix->isused &&
+       locprefix->length <= sizeof(uip_ipaddr_t) * 8 &&
        uip_ipaddr_prefixcmp(&locprefix->ipaddr, ipaddr, locprefix->length)) {
       return 1;
     }
