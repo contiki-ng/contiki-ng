@@ -1208,6 +1208,15 @@ perform_multi_resource_write_op(lwm2m_object_t *object,
   } else if(format == LWM2M_TEXT_PLAIN ||
             format == TEXT_PLAIN ||
             format == LWM2M_OLD_OPAQUE) {
+    /*
+     * A single resource is written here. Apply the same check as the
+     * TLV and JSON paths, so that read-only and create-only resources,
+     * such as those of the Security object, cannot be overwritten.
+     */
+    if(instance != NULL && ctx->level >= 3 &&
+       !check_write(ctx, instance, ctx->resource_id)) {
+      return LWM2M_STATUS_OPERATION_NOT_ALLOWED;
+    }
     return call_instance(instance, ctx);
 
   } else {
