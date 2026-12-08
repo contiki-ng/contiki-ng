@@ -377,6 +377,10 @@ insert_srh_header(void)
   SRH or the RPL option (or both) */
 
   while(node != NULL && node != root_node) {
+    if(path_len >= UIP_SR_LINK_NUM || path_len == UINT8_MAX) {
+      LOG_ERR("SRH path too long\n");
+      return 0;
+    }
 
     NETSTACK_ROUTING.get_sr_node_ipaddr(&node_addr, node);
 
@@ -389,6 +393,11 @@ insert_srh_header(void)
     LOG_INFO_("\n");
     node = node->parent;
     path_len++;
+  }
+
+  if(node != root_node) {
+    LOG_ERR("SRH path does not reach the root\n");
+    return 0;
   }
 
   /* Extension header length: fixed headers + (n-1) * (16-ComprI) + (16-ComprE)*/
