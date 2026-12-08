@@ -1,0 +1,13 @@
+#ifndef PROJECT_CONF_H_
+#define PROJECT_CONF_H_
+
+#define UIP_CONF_ROUTER 1
+#define UIP_CONF_IPV6 1
+#define UIP_CONF_TCP 0
+#define UIP_CONF_UDP 1
+#define UIP_CONF_BUFFER_SIZE 140
+#define UIP_CONF_ND6_SEND_NS 0
+#define UIP_CONF_ND6_SEND_RA 0
+#define UIP_CONF_ND6_SEND_RS 0
+
+#endif /* PROJECT_CONF_H_ */
