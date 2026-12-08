@@ -75,6 +75,22 @@ UNIT_TEST(accept_rejects_tcp)
 {
   UNIT_TEST_BEGIN();
   UNIT_TEST_ASSERT(inject(tcp_packet, sizeof(tcp_packet), 8) == UIP_MCAST6_DROP);
+  /* A UDP header must fit completely after the hop-by-hop header. */
+  inject(tcp_packet, 48 + UIP_UDPH_LEN - 1, 8);
+  uip_buf[40] = UIP_PROTO_UDP;
+  UNIT_TEST_ASSERT(UIP_MCAST6.in() == UIP_MCAST6_DROP);
+
+  /* Reject an extension header that extends beyond the packet. */
+  inject(tcp_packet, sizeof(tcp_packet), 8);
+  uip_buf[40] = UIP_PROTO_DESTO;
+  uip_buf[48] = UIP_PROTO_UDP;
+  uip_buf[49] = 255;
+  UNIT_TEST_ASSERT(UIP_MCAST6.in() == UIP_MCAST6_DROP);
+
+  /* A complete UDP header still reaches the normal acceptance path. */
+  inject(tcp_packet, 48 + UIP_UDPH_LEN, 8);
+  uip_buf[40] = UIP_PROTO_UDP;
+  UNIT_TEST_ASSERT(UIP_MCAST6.in() == UIP_MCAST6_ACCEPT);
   UNIT_TEST_END();
 }
 /*---------------------------------------------------------------------------*/
