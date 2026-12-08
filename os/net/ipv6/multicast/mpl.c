@@ -1389,6 +1389,9 @@ discard:
 static uint8_t
 accept(uint8_t in)
 {
+  static const uint8_t mpl_opt_len[] = {
+    MPL_OPT_LEN_S0, MPL_OPT_LEN_S1, MPL_OPT_LEN_S2, MPL_OPT_LEN_S3
+  };
   static seed_id_t seed_id;
   static uint16_t seq_val;
   static uint8_t S;
@@ -1425,15 +1428,23 @@ accept(uint8_t in)
     LOG_DBG("Next Proto was %u\n", UIP_IP_BUF->proto);
     UIP_MCAST6_STATS_ADD(mcast_bad);
     return UIP_MCAST6_DROP;
-  } else {
-    /* Check the Option Type */
-    if(UIP_EXT_OPT_FIRST->type != HBHO_OPT_TYPE_MPL) {
-      LOG_ERR("Mcast I/O, bad HBHO type\n");
-      UIP_MCAST6_STATS_ADD(mcast_bad);
-      return UIP_MCAST6_DROP;
-    }
   }
+
   lochbhmptr = UIP_EXT_OPT_FIRST;
+  size_t opt_offset = (uint8_t *)lochbhmptr - uip_buf;
+
+  /* Ensure the MPL option contains flags and sequence number. */
+  if(opt_offset + 2 + MPL_OPT_LEN_S0 > uip_len ||
+     lochbhmptr->len < MPL_OPT_LEN_S0) {
+    LOG_ERR("MPL HBH option is too short for its fixed fields\n");
+    UIP_MCAST6_STATS_ADD(mcast_bad);
+    return UIP_MCAST6_DROP;
+  }
+  if(lochbhmptr->type != HBHO_OPT_TYPE_MPL) {
+    LOG_ERR("Mcast I/O, bad HBHO type\n");
+    UIP_MCAST6_STATS_ADD(mcast_bad);
+    return UIP_MCAST6_DROP;
+  }
 
   LOG_DBG("HBHO T=%u, L=%u, M=%u, V=%u, S=%u, SEQ=0x%x\n",
           lochbhmptr->type, lochbhmptr->len, HBH_GET_M(lochbhmptr),
@@ -1451,37 +1462,12 @@ accept(uint8_t in)
     LOG_ERR("Invalid V bit - dropping...\n");
     return UIP_MCAST6_DROP;
   }
-  /* Is this for a known seed and domain? */
   S = HBH_GET_S(lochbhmptr);
-  LOG_DBG("Incoming message S value = %u\n", S);
 
-  /*
-   * The seed ID length is selected by S.  Validate that the option and
-   * the enclosing HBH header carry the complete ID before reading it.
-   * Without this check an S=3 option in an 8-byte HBH header makes
-   * accept() consume the following UDP header as a 16-byte seed ID.  The
-   * stored message is later re-sent with a correctly sized S=3 header,
-   * which makes data_message_expiration() write past uip_buf.
-   */
-  size_t seed_len;
-  switch(S) {
-  case 0:
-    seed_len = 0;
-    break;
-  case 1:
-    seed_len = 2;
-    break;
-  case 2:
-    seed_len = 8;
-    break;
-  default:
-    seed_len = 16; /* S == 3 */
-    break;
-  }
-  if(lochbhmptr->len < 2 + seed_len ||
-     (uint8_t *)lochbhmptr + 2 + lochbhmptr->len >
-       (uint8_t *)UIP_EXT_BUF + ((size_t)UIP_EXT_BUF->len + 1) * 8 ||
-     (uint8_t *)lochbhmptr + 4 + seed_len > uip_buf + uip_len) {
+  /* Validate the MPL option length against the seed ID size. */
+  if(lochbhmptr->len < mpl_opt_len[S] ||
+     4 + (size_t)lochbhmptr->len > ((size_t)UIP_EXT_BUF->len + 1) * 8 ||
+     opt_offset + 2 + mpl_opt_len[S] > uip_len) {
     LOG_ERR("MPL HBH option is too short for its seed ID\n");
     UIP_MCAST6_STATS_ADD(mcast_bad);
     return UIP_MCAST6_DROP;
