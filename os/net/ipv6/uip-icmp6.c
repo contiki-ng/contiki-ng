@@ -156,6 +156,7 @@ uip_icmp6_error_output(uint8_t type, uint8_t code, uint32_t param)
 {
   /* check if originating packet is not an ICMP error */
   uint16_t shift;
+  const uint16_t max_len = MIN(UIP_LINK_MTU, sizeof(uip_buf));
 
   if(uip_last_proto == UIP_PROTO_ICMP6 && UIP_ICMP_BUF->type < 128) {
     uipbuf_clear();
@@ -183,8 +184,11 @@ uip_icmp6_error_output(uint8_t type, uint8_t code, uint32_t param)
    * ICMPv6 headers here and move payload to the "right". What we move includes
     * extension headers */
   shift = UIP_IPH_LEN + UIP_ICMPH_LEN + UIP_ICMP6_ERROR_LEN;
-  uip_len += shift;
-  uip_len = MIN(uip_len, UIP_LINK_MTU);
+  if(max_len < shift) {
+    uipbuf_clear();
+    return;
+  }
+  uip_len = MIN(uip_len, max_len - shift) + shift;
   uip_ext_len = 0;
   memmove(uip_buf + shift, (void *)UIP_IP_BUF, uip_len - shift);
 
