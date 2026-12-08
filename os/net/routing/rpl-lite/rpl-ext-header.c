@@ -320,7 +320,7 @@ insert_srh_header(void)
 {
   /* Implementation of RFC6554 */
   uint8_t path_len;
-  uint8_t ext_len;
+  uint16_t ext_len;
   uint8_t cmpri, cmpre; /* ComprI and ComprE fields of the RPL Source Routing Header */
   uint8_t *hop_ptr;
   uint8_t padding;
@@ -358,6 +358,13 @@ insert_srh_header(void)
   if(root_node == NULL) {
     LOG_ERR("SRH root node not found\n");
     return 0;
+  }
+
+  if(dest_node == root_node) {
+    /* The root is the destination itself. No source route is needed, and
+     * following the root's parent pointer is neither necessary nor safe. */
+    LOG_INFO("SRH destination is the root, skip SRH insertion\n");
+    return 1;
   }
 
   if(!uip_sr_is_addr_reachable(NULL, &UIP_IP_BUF->destipaddr)) {
@@ -411,8 +418,16 @@ insert_srh_header(void)
   LOG_INFO("SRH path len: %u, ComprI %u, ComprE %u, ext len %u (padding %u)\n",
       path_len, cmpri, cmpre, ext_len, padding);
 
+  /* The routing header stores its length in 8-byte units in a single byte.
+   * Reject a path that would overflow either that field or the packet
+   * buffer instead of silently truncating ext_len. */
+  if(ext_len > UINT8_MAX) {
+    LOG_ERR("SRH extension header too long (%u bytes)\n", ext_len);
+    return 0;
+  }
+
   /* Check if there is enough space to store the extension header */
-  if(uip_len + ext_len > UIP_LINK_MTU) {
+  if(uip_len + ext_len > MIN(UIP_LINK_MTU, sizeof(uip_buf))) {
     LOG_ERR("packet too long: impossible to add source routing header (%u bytes)\n", ext_len);
     return 0;
   }
