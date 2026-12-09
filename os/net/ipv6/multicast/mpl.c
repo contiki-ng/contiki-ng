@@ -325,29 +325,10 @@ struct mpl_hbho_s3 {
 #define HBHO_TOTAL_LEN HBHO_BASE_LEN + HBHO_S3_LEN
 #endif
 /*---------------------------------------------------------------------------*/
-/** Seed Info Payload
- * This is the payload sent in ICMP Control messages. It changes based on the
- * Seed ID length being sent, so all the different representations it can take
- * are shown here.
- */
+/* Seed-info header, followed by the optional seed ID and bitmap. */
 struct seed_info {
   uint8_t min_seqno;
   uint8_t bm_len_S; /* First 6 bits bm-len, last 2 S */
-};
-struct seed_info_s1 {
-  uint8_t min_seqno;
-  uint8_t bm_len_S; /* First 6 bits bm-len, last 2 S */
-  uint16_t seed_id;
-};
-struct seed_info_s2 {
-  uint8_t min_seqno;
-  uint8_t bm_len_S; /* First 6 bits bm-len, last 2 S */
-  uint64_t seed_id;
-};
-struct seed_info_s3 {
-  uint8_t min_seqno;
-  uint8_t bm_len_S; /* First 6 bits bm-len, last 2 S */
-  uint8_t seed_id[16];
 };
 /**
  * \brief Get the S bits in the length/S field in the seed info header
@@ -381,6 +362,15 @@ struct seed_info_s3 {
  * l: Length value (0-63) that the length bits should be set to
  */
 #define SEED_INFO_SET_LEN(h, l) ((h)->bm_len_S |= (l << 2))
+/* Wire length of a seed-info record, excluding the bit vector. */
+static uint8_t
+seed_info_wire_len(uint8_t s)
+{
+  static const uint8_t seed_id_len[] = { 0, 2, 8, 16 };
+
+  return sizeof(struct seed_info) + seed_id_len[s];
+}
+
 /*---------------------------------------------------------------------------*/
 /* Maintain Stats */
 /*---------------------------------------------------------------------------*/
@@ -809,15 +799,15 @@ icmp_out(struct mpl_domain *dom)
           break;
         } /* Else fall down into the S = 3 case */
       case 3:
-        seed_id_host_to_net(&((struct seed_info_s3 *)locsiptr)->seed_id, &locssptr->seed_id);
+        seed_id_host_to_net((uint8_t *)locsiptr + sizeof(struct seed_info), &locssptr->seed_id);
         SEED_INFO_SET_S(locsiptr, 3);
         break;
       case 1:
-        seed_id_host_to_net(&((struct seed_info_s1 *)locsiptr)->seed_id, &locssptr->seed_id);
+        seed_id_host_to_net((uint8_t *)locsiptr + sizeof(struct seed_info), &locssptr->seed_id);
         SEED_INFO_SET_S(locsiptr, 1);
         break;
       case 2:
-        seed_id_host_to_net(&((struct seed_info_s2 *)locsiptr)->seed_id, &locssptr->seed_id);
+        seed_id_host_to_net((uint8_t *)locsiptr + sizeof(struct seed_info), &locssptr->seed_id);
         SEED_INFO_SET_S(locsiptr, 2);
         break;
       }
@@ -858,20 +848,7 @@ icmp_out(struct mpl_domain *dom)
       LOG_DBG("Vector is %u bytes\n", vec_size);
 
       /* Copy vector into payload and point ptr to next location */
-      switch(SEED_INFO_GET_S(locsiptr)) {
-      case 0:
-        seed_info_len = sizeof(struct seed_info);
-        break;
-      case 1:
-        seed_info_len = sizeof(struct seed_info_s1);
-        break;
-      case 2:
-        seed_info_len = sizeof(struct seed_info_s2);
-        break;
-      case 3:
-        seed_info_len = sizeof(struct seed_info_s3);
-        break;
-      }
+      seed_info_len = seed_info_wire_len(SEED_INFO_GET_S(locsiptr));
       memcpy(((void *)locsiptr) + seed_info_len, vector, vec_size);
       locsiptr = ((void *)locsiptr) + seed_info_len + vec_size;
       payload_len += seed_info_len + vec_size;
@@ -1058,13 +1035,32 @@ lifetime_timer_expiration(void *ptr)
   mpl_maddr_check();
   ctimer_reset(&lifetime_timer);
 }
+/* Validate the complete control payload before updating MPL state. */
+static int
+seed_info_valid(const uint8_t *p, size_t remaining)
+{
+  while(remaining > 0) {
+    if(remaining < sizeof(struct seed_info)) {
+      return 0;
+    }
+    const struct seed_info *si = (const struct seed_info *)p;
+    size_t len = seed_info_wire_len(SEED_INFO_GET_S(si)) + SEED_INFO_GET_LEN(si);
+    if(len > remaining) {
+      return 0;
+    }
+    p += len;
+    remaining -= len;
+  }
+  return 1;
+}
+
 static void
 icmp_in(void)
 {
   static seed_id_t seed_id;
-  static uint8_t r;
+  static uint16_t r;
   static uint8_t *vector;
-  static uint8_t vector_len;
+  static uint16_t vector_len;
   static uint8_t r_missing;
   static uint8_t l_missing;
 
@@ -1104,6 +1100,13 @@ icmp_in(void)
 
   MPL_STATS_ADD(icmp_in);
 
+  if(uip_len < uip_l3_icmp_hdr_len ||
+     !seed_info_valid(UIP_ICMP_PAYLOAD, uip_len - uip_l3_icmp_hdr_len)) {
+    MPL_STATS_ADD(icmp_bad);
+    goto discard;
+  }
+  uint8_t *end = uip_buf + uip_len;
+
   /* Find the domain that this has come from */
   locdsptr = domain_set_lookup(&UIP_IP_BUF->destipaddr);
 
@@ -1122,45 +1125,20 @@ icmp_in(void)
   l_missing = 0;
   r_missing = 0;
 
-  /* Iterate over our seed set and check all are present in the remote seed sed */
-  locsiptr = (struct seed_info *)UIP_ICMP_PAYLOAD;
-  for(locssptr = &seed_set[MPL_SEED_SET_SIZE - 1]; locssptr >= seed_set; locssptr--) {
+  /* Check that every local seed is present in the remote seed set. */
+  for(size_t i = MPL_SEED_SET_SIZE; i > 0; i--) {
+    locssptr = &seed_set[i - 1];
     if(SEED_SET_IS_USED(locssptr) && locssptr->domain == locdsptr) {
-      LOG_DBG("Checking remote for seed ");
-      LOG_DBG_SEED(locssptr->seed_id);
-      LOG_DBG_("\n");
-      while(locsiptr <
-            (struct seed_info *)((void *)UIP_ICMP_PAYLOAD + uip_len - uip_l3_icmp_hdr_len)) {
-        switch(SEED_INFO_GET_S(locsiptr)) {
-        case 0:
-          seed_id_net_to_host(&seed_id, &UIP_IP_BUF->srcipaddr, 0);
-          locsiptr = ((void *)locsiptr) + sizeof(struct seed_info) + SEED_INFO_GET_LEN(locsiptr);
-          if(seed_id_cmp(&seed_id, &locssptr->seed_id)) {
-            goto seed_present;
-          }
-          break;
-        case 1:
-          seed_id_net_to_host(&seed_id, &((struct seed_info_s1 *)locsiptr)->seed_id, 1);
-          locsiptr = ((void *)locsiptr) + sizeof(struct seed_info_s1) + SEED_INFO_GET_LEN(locsiptr);
-          if(seed_id_cmp(&seed_id, &locssptr->seed_id)) {
-            goto seed_present;
-          }
-          break;
-        case 2:
-          seed_id_net_to_host(&seed_id, &((struct seed_info_s2 *)locsiptr)->seed_id, 2);
-          locsiptr = ((void *)locsiptr) + sizeof(struct seed_info_s2) + SEED_INFO_GET_LEN(locsiptr);
-          if(seed_id_cmp(&seed_id, &locssptr->seed_id)) {
-            goto seed_present;
-          }
-          break;
-        case 3:
-          seed_id_net_to_host(&seed_id, &((struct seed_info_s3 *)locsiptr)->seed_id, 3);
-          locsiptr = ((void *)locsiptr) + sizeof(struct seed_info_s3) + SEED_INFO_GET_LEN(locsiptr);
-          if(seed_id_cmp(&seed_id, &locssptr->seed_id)) {
-            goto seed_present;
-          }
-          break;
+      for(uint8_t *record = UIP_ICMP_PAYLOAD; record < end; ) {
+        locsiptr = (struct seed_info *)record;
+        uint8_t seed_type = SEED_INFO_GET_S(locsiptr);
+        void *seed_addr = seed_type == 0 ? (void *)&UIP_IP_BUF->srcipaddr :
+          record + sizeof(struct seed_info);
+        seed_id_net_to_host(&seed_id, seed_addr, seed_type);
+        if(seed_id_cmp(&seed_id, &locssptr->seed_id)) {
+          goto seed_present;
         }
+        record += seed_info_wire_len(seed_type) + SEED_INFO_GET_LEN(locsiptr);
       }
       /* If we made it this far, the seed is missing from the remote. Reset all message timers */
       LOG_DBG("Remote is missing seed ");
@@ -1185,11 +1163,10 @@ seed_present:
 
   /* Iterate over remote seed info and they're present locally. Additionally check messages match */
   locsiptr = (struct seed_info *)UIP_ICMP_PAYLOAD;
-  while(locsiptr <
-        (struct seed_info *)((void *)UIP_ICMP_PAYLOAD + uip_len - uip_l3_icmp_hdr_len)) {
+  while((uint8_t *)locsiptr < end) {
     /* Extract the seed id */
     if(SEED_INFO_GET_S(locsiptr) > 0) {
-      seed_id_net_to_host(&seed_id, &((struct seed_info_s1 *)locsiptr)->seed_id, SEED_INFO_GET_S(locsiptr));
+      seed_id_net_to_host(&seed_id, (uint8_t *)locsiptr + sizeof(struct seed_info), SEED_INFO_GET_S(locsiptr));
     } else {
       /* Always set as S3 because it will never be us */
       seed_id_net_to_host(&seed_id, &UIP_IP_BUF->srcipaddr, 3);
@@ -1210,26 +1187,13 @@ seed_present:
 
     /* Work out where remote bit vector starts */
     vector_len = SEED_INFO_GET_LEN(locsiptr) * 8;
-    switch(SEED_INFO_GET_S(locsiptr)) {
-    case 0:
-      vector = ((void *)locsiptr) + sizeof(struct seed_info);
-      break;
-    case 1:
-      vector = ((void *)locsiptr) + sizeof(struct seed_info_s1);
-      break;
-    case 2:
-      vector = ((void *)locsiptr) + sizeof(struct seed_info_s2);
-      break;
-    case 3:
-      vector = ((void *)locsiptr) + sizeof(struct seed_info_s3);
-      break;
-    }
+    vector = ((void *)locsiptr) + seed_info_wire_len(SEED_INFO_GET_S(locsiptr));
 
     /* Potential quick resolution here */
     locmmptr = list_head(locssptr->min_seq);
     if(locmmptr == NULL) {
       /* We have nothing! */
-      if(vector[0] > 0) {
+      if(vector_len > 0 && vector[0] > 0) {
         /* They have something! */
         l_missing = 1;
       }
@@ -1242,7 +1206,7 @@ seed_present:
     r = 0;
     if(locmmptr->seq != locsiptr->min_seqno) {
       if(SEQ_VAL_IS_GT(locmmptr->seq, locsiptr->min_seqno)) {
-        while(locmmptr->seq != SEQ_VAL_ADD(locsiptr->min_seqno, r) && r <= vector_len) {
+        while(locmmptr->seq != SEQ_VAL_ADD(locsiptr->min_seqno, r) && r < vector_len) {
           r++;
         }
       } else {
@@ -1252,16 +1216,24 @@ seed_present:
       }
 
       /* There is no overlap in message sets */
-      if(r > vector_len || locmmptr == NULL) {
+      if(r >= vector_len || locmmptr == NULL) {
         LOG_WARN("Seed sets of local and remote have no overlap.\n");
         /* Work out who is behind who */
         locmmptr = list_head(locssptr->min_seq);
         while(list_item_next(locmmptr) != NULL) {
           locmmptr = list_item_next(locmmptr);
         }
-        r = vector_len;
-        while(!BIT_VECTOR_GET_BIT(vector, r)) {
+        if(vector_len == 0) {
+          l_missing = 1;
+          goto next;
+        }
+        r = vector_len - 1;
+        while(r > 0 && !BIT_VECTOR_GET_BIT(vector, r)) {
           r--;
+        }
+        if(!BIT_VECTOR_GET_BIT(vector, r)) {
+          l_missing = 1;
+          goto next;
         }
         if(SEQ_VAL_IS_GT(locmmptr->seq, SEQ_VAL_ADD(locsiptr->min_seqno, r))) {
           /* Our max sequence number is greater than their max sequence number */
@@ -1290,7 +1262,7 @@ seed_present:
     do {
       /* This won't occur on first iteration */
       /* Resyncronise our pointers to local and remote messages after previous iteration */
-      while(locmmptr->seq != SEQ_VAL_ADD(locsiptr->min_seqno, r)) {
+      while(r < vector_len && locmmptr->seq != SEQ_VAL_ADD(locsiptr->min_seqno, r)) {
         /**
          * If we enter this loop it means there is a gap in local sequence numbers.
          *  Check that same gap exists in the remote set.
@@ -1301,6 +1273,10 @@ seed_present:
           l_missing = 1;
         }
         r++;
+      }
+      if(r >= vector_len) {
+        /* The remote bitmap has ended; remaining local messages are missing. */
+        break;
       }
       /* At this point the local pointer and remote pointer will be in sync */
 
@@ -1319,25 +1295,12 @@ seed_present:
       r++;
       locmmptr = list_item_next(locmmptr);
       /* These are then resyncronised at the top of the loop */
-    } while(locmmptr != NULL && r <= vector_len);
+    } while(locmmptr != NULL && r < vector_len);
 
     /* If we have stopped short of either message set then we may have inconsistencies */
-    if(locmmptr != NULL || r < vector_len) {
-      /**
-       * We have reached the end of local set, the remainder of the remote set should
-       *  be zero else local is missing a message.
-       */
-      while(r < vector_len) {
-        if(BIT_VECTOR_GET_BIT(vector, r)) {
-          /* We are missing a message */
-          LOG_DBG("We are missing seq=%u which is greater than our max seq number\n", SEQ_VAL_ADD(locsiptr->min_seqno, r));
-          l_missing = 1;
-        }
-        r++;
-      }
-    } else if(r >= vector_len && locmmptr != NULL) {
+    if(locmmptr != NULL) {
       /* We have reached the end of the remote set.
-       *  Any remaining messages are missing and should be reset.
+       *  Any remaining local messages are missing and should be reset.
        */
       while(locmmptr != NULL) {
         LOG_DBG("Remote is missing all above seq=%u\n", locmmptr->seq);
@@ -1348,23 +1311,23 @@ seed_present:
         r_missing = 1;
         locmmptr = list_item_next(locmmptr);
       }
+    } else {
+      /**
+       * We have reached the end of the local set, the remainder of the remote
+       * set should be zero else local is missing a message.
+       */
+      while(r < vector_len) {
+        if(BIT_VECTOR_GET_BIT(vector, r)) {
+          /* We are missing a message */
+          LOG_DBG("We are missing seq=%u which is greater than our max seq number\n", SEQ_VAL_ADD(locsiptr->min_seqno, r));
+          l_missing = 1;
+        }
+        r++;
+      }
     }
     /* Now point to next seed info */
 next:
-    switch(SEED_INFO_GET_S(locsiptr)) {
-    case 0:
-      locsiptr = ((void *)locsiptr) + sizeof(struct seed_info) + SEED_INFO_GET_LEN(locsiptr);
-      break;
-    case 1:
-      locsiptr = ((void *)locsiptr) + sizeof(struct seed_info_s1) + SEED_INFO_GET_LEN(locsiptr);
-      break;
-    case 2:
-      locsiptr = ((void *)locsiptr) + sizeof(struct seed_info_s2) + SEED_INFO_GET_LEN(locsiptr);
-      break;
-    case 3:
-      locsiptr = ((void *)locsiptr) + sizeof(struct seed_info_s3) + SEED_INFO_GET_LEN(locsiptr);
-      break;
-    }
+    locsiptr = ((void *)locsiptr) + seed_info_wire_len(SEED_INFO_GET_S(locsiptr)) + SEED_INFO_GET_LEN(locsiptr);
   }
 
   /* Now sort out control message timers */
