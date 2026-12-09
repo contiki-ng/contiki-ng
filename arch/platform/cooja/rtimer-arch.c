@@ -33,6 +33,7 @@
 #include <signal.h>
 #include <sys/time.h>
 #include <stddef.h>
+#include <stdbool.h>
 
 #include "sys/rtimer.h"
 #include "sys/clock.h"
@@ -53,6 +54,9 @@ int simRtimerPending;
 rtimer_clock_t simRtimerNextExpirationTime;
 rtimer_clock_t simRtimerCurrentTicks;
 
+/* Set while an rtimer callback runs. */
+static bool in_rtimer_callback;
+
 /*---------------------------------------------------------------------------*/
 void
 rtimer_arch_init(void)
@@ -64,8 +68,34 @@ rtimer_arch_init(void)
 void
 rtimer_arch_schedule(rtimer_clock_t t)
 {
+  /*
+   * Cooja would move the mote's clock back to a wake-up time that has
+   * already passed, so run a late rtimer now instead.
+   */
+  if(RTIMER_CLOCK_LT(t, simRtimerCurrentTicks)) {
+    t = simRtimerCurrentTicks;
+  }
   simRtimerNextExpirationTime = t;
   simRtimerPending = 1;
+}
+/*---------------------------------------------------------------------------*/
+void
+rtimer_arch_busywait_yield(void)
+{
+  /*
+   * An rtimer that falls due during a busy-wait in an rtimer callback
+   * cannot run before the callback returns. Hide it from Cooja until
+   * then: Cooja would otherwise keep waking the mote at that time, and
+   * simulated time would stop.
+   */
+  if(in_rtimer_callback && simRtimerPending &&
+     !RTIMER_CLOCK_LT(simRtimerCurrentTicks, simRtimerNextExpirationTime)) {
+    simRtimerPending = 0;
+    cooja_mt_yield();
+    simRtimerPending = 1;
+  } else {
+    cooja_mt_yield();
+  }
 }
 /*---------------------------------------------------------------------------*/
 rtimer_clock_t
@@ -86,7 +116,14 @@ rtimer_arch_check(void)
   if (simRtimerCurrentTicks == simRtimerNextExpirationTime) {
     /* Execute rtimer */
     simRtimerPending = 0;
+    in_rtimer_callback = true;
     rtimer_run_next();
+    in_rtimer_callback = false;
+    if(simRtimerPending &&
+       RTIMER_CLOCK_LT(simRtimerNextExpirationTime, simRtimerCurrentTicks)) {
+      /* The next rtimer fell due while the callback busy-waited. */
+      simRtimerNextExpirationTime = simRtimerCurrentTicks;
+    }
     return 1;
   }
   return 0;

@@ -48,8 +48,9 @@ rtimer_clock_t rtimer_arch_now(void);
 int rtimer_arch_check(void);
 int rtimer_arch_pending(void);
 rtimer_clock_t rtimer_arch_next(void);
+void rtimer_arch_busywait_yield(void);
 
-/** \brief A platform-specific implementation that calls cooja_mt_yield()
+/** \brief A platform-specific implementation that yields to Cooja
  * periodically. Without this, Cooja will get stuck in the busy-loop
  * without ever updating the current rtimer time. */
 #define RTIMER_BUSYWAIT_UNTIL_ABS(cond, t0, max_time) \
@@ -57,7 +58,7 @@ rtimer_clock_t rtimer_arch_next(void);
     bool c;                                                         \
     while(!(c = cond) && RTIMER_CLOCK_LT(RTIMER_NOW(), (t0) + (max_time))) { \
       simProcessRunValue = 1;                                       \
-      cooja_mt_yield();                                             \
+      rtimer_arch_busywait_yield();                                 \
     }                                                               \
     c;                                                              \
   })
