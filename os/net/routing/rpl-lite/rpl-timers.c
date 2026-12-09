@@ -299,11 +299,13 @@ send_new_dao(void *ptr)
   /* Schedule next retransmission */
   schedule_dao_retransmission();
 #else /* RPL_WITH_DAO_ACK */
-  /* No DAO-ACK: assume we are reachable as soon as we send a DAO */
+  /* No DAO-ACK: assume we are reachable as soon as we send a DAO.
+   * Reset the DIO timer only when we become reachable, as with DAO-ACK,
+   * not on every DAO refresh. */
   if(curr_instance.dag.state == DAG_JOINED) {
     curr_instance.dag.state = DAG_REACHABLE;
+    rpl_timers_dio_reset("Reachable");
   }
-  rpl_timers_dio_reset("Reachable");
   /* There is no DAO-ACK, schedule a refresh. */
   schedule_dao_refresh();
 #endif /* !RPL_WITH_DAO_ACK */
