@@ -46,6 +46,7 @@
 #include "net/ipv6/uip.h"
 #include "net/ipv6/uip-ds6.h"
 #include "net/ipv6/uip-icmp6.h"
+#include "net/ipv6/uipbuf.h"
 #include "net/ipv6/multicast/uip-mcast6.h"
 #include "net/ipv6/multicast/mpl.h"
 #include "dev/watchdog.h"
@@ -1393,7 +1394,6 @@ accept(uint8_t in)
   static uint16_t seq_val;
   static uint8_t S;
   static struct mpl_msg *mmiterptr;
-  static struct uip_ext_hdr *hptr;
 
   LOG_INFO("Multicast I/O\n");
 
@@ -1470,6 +1470,15 @@ accept(uint8_t in)
   LOG_DBG("MPL Domain is ");
   LOG_DBG_6ADDR(&UIP_IP_BUF->destipaddr);
   LOG_DBG_("\n");
+
+  /* Buffered messages are retransmitted with UDP after the MPL header. */
+  uint8_t protocol;
+  uint8_t *udp = uipbuf_get_last_header(uip_buf, uip_len, &protocol);
+  if(udp == NULL || protocol != UIP_PROTO_UDP) {
+    LOG_ERR("MPL message has no complete UDP header\n");
+    UIP_MCAST6_STATS_ADD(mcast_bad);
+    return UIP_MCAST6_DROP;
+  }
 
   /* First check the MPL Domain */
   locdsptr = domain_set_lookup(&UIP_IP_BUF->destipaddr);
@@ -1568,14 +1577,8 @@ accept(uint8_t in)
   }
 #endif
 
-  /* Find the start of the payload */
-  hptr = (struct uip_ext_hdr *)UIP_EXT_BUF;
-  while(hptr->next != UIP_PROTO_UDP) {
-    hptr = ((void *)hptr) + hptr->len * 8 + 8;
-  }
-  hptr = ((void *)hptr) + hptr->len * 8 + 8;
-  locmmptr->size = uip_len - UIP_IPH_LEN - uip_ext_len;
-  memcpy(&locmmptr->data, hptr, locmmptr->size);
+  locmmptr->size = uip_len - (udp - uip_buf);
+  memcpy(locmmptr->data, udp, locmmptr->size);
   locmmptr->seq = seq_val;
   locmmptr->seed = locssptr;
   if(!trickle_timer_config(&locmmptr->tt,
