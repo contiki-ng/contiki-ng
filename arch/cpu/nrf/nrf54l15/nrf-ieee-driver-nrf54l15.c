@@ -13,12 +13,18 @@
 #include "contiki.h"
 #include "dev/radio.h"
 #include "net/netstack.h"
+#include "sys/int-master.h"
 #include "net/packetbuf.h"
 #include "net/linkaddr.h"
 #include "net/mac/framer/frame802154.h"
 #include "sys/energest.h"
 #include "nrf_802154.h"
+#include "hal/nrf_radio.h"
+#include "hal/nrf_dppi.h"
+#include "hal/nrf_egu.h"
 #include "nrf_802154_config.h"
+#include "nrf_802154_peripherals.h"
+#include "platform/nrf_802154_clock.h"
 #include "nrf.h"
 
 #include <string.h>
@@ -36,7 +42,7 @@
 #define FRAME_ACK_REQUEST_BIT 0x20
 
 /* Default radio parameters */
-#define DEFAULT_CHANNEL     26
+#define DEFAULT_CHANNEL     IEEE802154_DEFAULT_CHANNEL
 #define DEFAULT_TX_POWER    0 /* dBm */
 
 /* Use the radio timer's microsecond clock so timeouts match the nRF 802154
@@ -61,6 +67,7 @@ static int8_t rx_rssi[RX_BUF_COUNT];
 static uint8_t rx_lqi[RX_BUF_COUNT];
 static volatile uint8_t rx_head;  /* next slot to write into */
 static volatile uint8_t rx_tail;  /* next slot to read from */
+static volatile uint8_t rx_count; /* frames in the ring */
 
 /* TX completion state */
 static volatile bool tx_done;
@@ -134,26 +141,102 @@ wait_for_flag(volatile bool *flag, uint64_t timeout_us)
   return *flag;
 }
 /*---------------------------------------------------------------------------*/
+/*
+ * This port's hfclk_start() reports the clock ready before it returns,
+ * so nrf_802154 initialises a receive twice and leaves the ramp-up DPPI
+ * chain (RADIO.DISABLED -> EGU -> RXEN) armed. It then fires after the
+ * first received frame, and a late CRCOK handler asserts on finding RX
+ * instead of DISABLED. Disable the stale channel, with interrupts masked
+ * so the library cannot arm it in between. Drop once the clock is
+ * reported ready after hfclk_start() returns.
+ *
+ * A delayed receive or transmit arms the same channel on purpose while
+ * the radio receives, and this would cut it.
+ */
+#if NRF_802154_DELAYED_TRX_ENABLED
+#error "disarm_stale_ramp_up() would cut a delayed operation's ramp-up"
+#endif
+#define RAMP_UP_DPPI_CHANNEL NRF_802154_DPPI_EGU_TO_RADIO_RAMP_UP
+#define RAMP_UP_EGU_EVENT NRF_802154_EGU_RAMP_UP_EVENT
 static void
-recover_to_receive_state(void)
+disarm_stale_ramp_up(void)
+{
+  bool disarmed = false;
+  int_master_status_t status = int_master_read_and_disable();
+  nrf_radio_state_t state = nrf_radio_state_get(NRF_RADIO);
+
+  if((state == NRF_RADIO_STATE_RXRU || state == NRF_RADIO_STATE_RX) &&
+     nrf_dppi_channel_check(NRF_802154_DPPIC_INSTANCE,
+                            RAMP_UP_DPPI_CHANNEL) &&
+     !nrf_egu_event_check(NRF_802154_EGU_INSTANCE, RAMP_UP_EGU_EVENT)) {
+    nrf_dppi_channels_disable(NRF_802154_DPPIC_INSTANCE,
+                              1u << RAMP_UP_DPPI_CHANNEL);
+    disarmed = true;
+  }
+  int_master_status_set(status);
+
+  if(disarmed) {
+    LOG_DBG("Disarmed a stale ramp-up chain\n");
+  }
+}
+/*---------------------------------------------------------------------------*/
+/* Stops the current operation and waits for its abort notification,
+   which sets the operation's done flag, then restores receive. */
+static void
+recover_to_receive_state(volatile bool *done)
 {
   if(!radio_is_on) {
     return;
   }
 
   if(nrf_802154_sleep()) {
-    (void)wait_for_flag(&tx_done, TX_ABORT_TIMEOUT_US);
+    (void)wait_for_flag(done, TX_ABORT_TIMEOUT_US);
   }
 
   if(!nrf_802154_receive()) {
     LOG_WARN("Failed to restore receive state\n");
   }
+  disarm_stale_ramp_up();
 }
+/*---------------------------------------------------------------------------*/
+static bool initialized;
+#define RADIO_DISABLE_TIMEOUT_US 1000
 /*---------------------------------------------------------------------------*/
 static int
 init(void)
 {
+  if(initialized) {
+    /* A second call leaves the running driver as it is. */
+    return 1;
+  }
+
   LOG_INFO("Initializing nrf_802154 radio driver\n");
+
+  /* A restart that does not reset the peripherals can leave the RADIO
+     active. Disable it so that nrf_802154 starts from an idle radio.
+     Ramping down needs the radio clocks, so start them first. */
+  nrf_802154_clock_init();
+  nrf_radio_int_disable(NRF_RADIO, 0xffffffff);
+  /* The library's DPPI chains may be armed too, and one ramps the radio
+     back up when it reaches DISABLED. Cut them and the shortcuts, as a
+     reset would. */
+  nrf_dppi_channels_disable(NRF_802154_DPPIC_INSTANCE,
+                            NRF_802154_DPPI_CHANNELS_USED_MASK);
+  nrf_radio_shorts_set(NRF_RADIO, 0);
+  nrf_radio_state_t state = nrf_radio_state_get(NRF_RADIO);
+  if(state != NRF_RADIO_STATE_DISABLED) {
+    LOG_WARN("RADIO active at boot (state %u), disabling\n", (unsigned)state);
+    nrf_radio_task_trigger(NRF_RADIO, NRF_RADIO_TASK_DISABLE);
+    /* Ramping down takes a few microseconds; give it a millisecond. */
+    for(unsigned i = 0; i < RADIO_DISABLE_TIMEOUT_US &&
+        nrf_radio_state_get(NRF_RADIO) != NRF_RADIO_STATE_DISABLED; i++) {
+      clock_delay_usec(1);
+    }
+    state = nrf_radio_state_get(NRF_RADIO);
+    if(state != NRF_RADIO_STATE_DISABLED) {
+      LOG_ERR("RADIO would not disable (state %u)\n", (unsigned)state);
+    }
+  }
 
   nrf_802154_init();
 
@@ -194,11 +277,13 @@ init(void)
   /* Initialize RX buffer pointers. */
   rx_head = 0;
   rx_tail = 0;
+  rx_count = 0;
 
   radio_is_on = false;
 
   /* Start the radio process. */
   process_start(&nrf54l15_radio_process, NULL);
+  initialized = true;
 
   LOG_INFO("Radio initialized, channel %u, PAN 0x%04x\n",
            current_channel, IEEE802154_PANID);
@@ -217,6 +302,7 @@ on(void)
       LOG_WARN("Failed to enter receive state\n");
       return 0;
     }
+    disarm_stale_ramp_up();
     LOG_DBG("receive() returned, ticks=%lu\n", (unsigned long)clock_time());
     radio_is_on = true;
   }
@@ -228,7 +314,10 @@ off(void)
 {
   if(radio_is_on) {
     LOG_DBG("Radio OFF\n");
-    nrf_802154_sleep();
+    if(!nrf_802154_sleep()) {
+      LOG_WARN("Failed to enter sleep state\n");
+      return 0;
+    }
     ENERGEST_OFF(ENERGEST_TYPE_LISTEN);
     radio_is_on = false;
   }
@@ -252,7 +341,7 @@ prepare(const void *payload, unsigned short payload_len)
 }
 /*---------------------------------------------------------------------------*/
 static int
-transmit(unsigned short transmit_len)
+do_transmit(unsigned short transmit_len)
 {
   nrf_802154_transmit_metadata_t metadata = {
     .frame_props = NRF_802154_TRANSMITTED_FRAME_PROPS_DEFAULT_INIT,
@@ -263,8 +352,8 @@ transmit(unsigned short transmit_len)
   };
 
   /* Ensure the radio is in RX state — nrf_802154 requires this before TX. */
-  if(!radio_is_on) {
-    on();
+  if(!radio_is_on && !on()) {
+    return RADIO_TX_ERR;
   }
 
   LOG_DBG("TX %u bytes, ch=%u\n", tx_buf[0], nrf_802154_channel_get());
@@ -286,7 +375,7 @@ transmit(unsigned short transmit_len)
     ENERGEST_SWITCH(ENERGEST_TYPE_TRANSMIT, ENERGEST_TYPE_LISTEN);
 
     if(tx_err == NRF_802154_TX_ERROR_BUSY_CHANNEL) {
-      recover_to_receive_state();
+      recover_to_receive_state(&tx_done);
       return RADIO_TX_COLLISION;
     }
 
@@ -318,17 +407,18 @@ transmit(unsigned short transmit_len)
   }
 
   if(tx_error == NRF_802154_TX_ERROR_NO_ACK) {
-    LOG_WARN("TX failed: no ACK\n");
+    /* The MAC layer retries and reports the outcome. */
+    LOG_DBG("TX attempt failed: no ACK\n");
     return RADIO_TX_NOACK;
   }
 
   if(tx_error == NRF_802154_TX_ERROR_INVALID_ACK) {
-    LOG_WARN("TX failed: invalid ACK\n");
+    LOG_DBG("TX attempt failed: invalid ACK\n");
     return RADIO_TX_NOACK;
   }
 
   if(tx_error == NRF_802154_TX_ERROR_BUSY_CHANNEL) {
-    LOG_WARN("TX failed: busy channel\n");
+    LOG_DBG("TX attempt failed: busy channel\n");
     return RADIO_TX_COLLISION;
   }
 
@@ -336,61 +426,81 @@ transmit(unsigned short transmit_len)
   return RADIO_TX_ERR;
 }
 /*---------------------------------------------------------------------------*/
+/* nrf_802154 stays in receive after a transmission; restore off. */
+static int
+transmit(unsigned short transmit_len)
+{
+  bool was_off = !radio_is_on;
+  int ret = do_transmit(transmit_len);
+
+  if(was_off) {
+    off();
+  }
+  return ret;
+}
+/*---------------------------------------------------------------------------*/
 static int
 send(const void *payload, unsigned short payload_len)
 {
-  prepare(payload, payload_len);
+  if(prepare(payload, payload_len) != 0) {
+    return RADIO_TX_ERR;
+  }
   return transmit(payload_len);
 }
 /*---------------------------------------------------------------------------*/
 static int
 radio_read(void *buf, unsigned short buf_len)
 {
-  if(rx_tail == rx_head) {
+  /* Claim the frame with interrupts masked; the RX ISR writes the ring. */
+  int_master_status_t status = int_master_read_and_disable();
+
+  if(rx_count == 0) {
+    int_master_status_set(status);
     return 0; /* No pending frames */
   }
 
-  uint8_t idx = rx_tail % RX_BUF_COUNT;
+  uint8_t idx = rx_tail;
   uint8_t *p_data = rx_bufs[idx];
+  int8_t rssi = rx_rssi[idx];
+  uint8_t lqi = rx_lqi[idx];
 
-  if(p_data == NULL) {
-    rx_tail++;
-    return 0;
-  }
-
-  /* p_data[0] = PHR (length including FCS).
-   * Actual payload length = PHR - FCS(2). */
-  uint8_t frame_len = p_data[0];
-  uint8_t payload_len = frame_len - 2; /* Subtract FCS */
-
-  if(payload_len > buf_len) {
-    payload_len = buf_len;
-  }
-
-  memcpy(buf, &p_data[1], payload_len);
-
-  /* Store RSSI and LQI in packetbuf attributes. */
-  packetbuf_set_attr(PACKETBUF_ATTR_RSSI, rx_rssi[idx]);
-  packetbuf_set_attr(PACKETBUF_ATTR_LINK_QUALITY, rx_lqi[idx]);
-
-  /* Free the buffer back to the nrf_802154 driver. */
-  nrf_802154_buffer_free_raw(p_data);
   rx_bufs[idx] = NULL;
-  rx_tail++;
+  rx_tail = (idx + 1) % RX_BUF_COUNT;
+  rx_count--;
+  int_master_status_set(status);
 
-  LOG_DBG("RX %u bytes, RSSI %d, LQI %u\n", payload_len,
-          rx_rssi[idx], rx_lqi[idx]);
+  uint8_t payload_len = 0;
+
+  if(p_data != NULL) {
+    /* p_data[0] = PHR (length including FCS).
+     * Actual payload length = PHR - FCS(2); a shorter frame is dropped. */
+    payload_len = p_data[0] < 2 ? 0 : p_data[0] - 2;
+    if(payload_len > buf_len) {
+      payload_len = buf_len;
+    }
+
+    memcpy(buf, &p_data[1], payload_len);
+
+    /* Store RSSI and LQI in packetbuf attributes. */
+    packetbuf_set_attr(PACKETBUF_ATTR_RSSI, rssi);
+    packetbuf_set_attr(PACKETBUF_ATTR_LINK_QUALITY, lqi);
+
+    /* Free the buffer back to the nrf_802154 driver. */
+    nrf_802154_buffer_free_raw(p_data);
+
+    LOG_DBG("RX %u bytes, RSSI %d, LQI %u\n", payload_len, rssi, lqi);
+  }
 
   return payload_len;
 }
 /*---------------------------------------------------------------------------*/
 static int
-channel_clear(void)
+do_channel_clear(bool was_off)
 {
   LOG_DBG("CCA\n");
 
-  if(!radio_is_on) {
-    on();
+  if(!radio_is_on && !on()) {
+    return 0;
   }
 
   cca_done = false;
@@ -404,11 +514,28 @@ channel_clear(void)
   /* Wait for CCA completion callback with timeout. */
   if(!wait_for_flag(&cca_done, CCA_DONE_TIMEOUT_US)) {
     LOG_WARN("CCA timeout\n");
-    recover_to_receive_state();
+    /* A radio that was off is switched off by channel_clear() instead,
+       which stops the CCA too. */
+    if(!was_off) {
+      recover_to_receive_state(&cca_done);
+    }
     return 0;
   }
 
   return cca_free ? 1 : 0;
+}
+/*---------------------------------------------------------------------------*/
+/* A CCA needs the receiver; like transmit(), restore the off state. */
+static int
+channel_clear(void)
+{
+  bool was_off = !radio_is_on;
+  int ret = do_channel_clear(was_off);
+
+  if(was_off) {
+    off();
+  }
+  return ret;
 }
 /*---------------------------------------------------------------------------*/
 static int
@@ -422,7 +549,7 @@ receiving_packet(void)
 static int
 pending_packet(void)
 {
-  return (rx_head != rx_tail) ? 1 : 0;
+  return rx_count != 0;
 }
 /*---------------------------------------------------------------------------*/
 static radio_result_t
@@ -492,12 +619,10 @@ set_value(radio_param_t param, radio_value_t value)
 {
   switch(param) {
   case RADIO_PARAM_POWER_MODE:
-    if(value == RADIO_POWER_MODE_ON) {
-      on();
-    } else {
-      off();
+    if(value == RADIO_POWER_MODE_ON ? on() : off()) {
+      return RADIO_RESULT_OK;
     }
-    return RADIO_RESULT_OK;
+    return RADIO_RESULT_ERROR;
 
   case RADIO_PARAM_CHANNEL:
     if(value < 11 || value > 26) {
@@ -578,22 +703,23 @@ void
 nrf_802154_received_timestamp_raw(uint8_t *p_data, int8_t power,
                                   uint8_t lqi, uint64_t time)
 {
-  uint8_t idx = rx_head % RX_BUF_COUNT;
+  uint8_t idx = rx_head;
 
-  if(((rx_head - rx_tail) & 0xFF) >= RX_BUF_COUNT) {
+  if(rx_count >= RX_BUF_COUNT) {
     /* RX buffer full -- drop the oldest frame. */
-    if(rx_bufs[rx_tail % RX_BUF_COUNT] != NULL) {
-      nrf_802154_buffer_free_raw(rx_bufs[rx_tail % RX_BUF_COUNT]);
-      rx_bufs[rx_tail % RX_BUF_COUNT] = NULL;
+    if(rx_bufs[rx_tail] != NULL) {
+      nrf_802154_buffer_free_raw(rx_bufs[rx_tail]);
+      rx_bufs[rx_tail] = NULL;
     }
-    rx_tail++;
-    idx = rx_head % RX_BUF_COUNT;
+    rx_tail = (rx_tail + 1) % RX_BUF_COUNT;
+    rx_count--;
   }
 
   rx_bufs[idx] = p_data;
   rx_rssi[idx] = power;
   rx_lqi[idx] = lqi;
-  rx_head++;
+  rx_head = (idx + 1) % RX_BUF_COUNT;
+  rx_count++;
 
   /* Signal the Contiki-NG process to deliver the frame. */
   process_poll(&nrf54l15_radio_process);
@@ -699,7 +825,7 @@ PROCESS_THREAD(nrf54l15_radio_process, ev, data)
       rx_fail_count = 0;
     }
     if(tx_fail_count > 0) {
-      LOG_WARN("TX failed %" PRIu32 " times\n", tx_fail_count);
+      LOG_DBG("TX attempts failed %" PRIu32 " times\n", tx_fail_count);
       tx_fail_count = 0;
     }
 
