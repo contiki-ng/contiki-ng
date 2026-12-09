@@ -319,8 +319,8 @@ static int
 insert_srh_header(void)
 {
   /* Implementation of RFC6554 */
-  uint8_t path_len;
-  uint8_t ext_len;
+  uint16_t path_len;
+  uint16_t ext_len;
   uint8_t cmpri, cmpre; /* ComprI and ComprE fields of the RPL Source Routing Header */
   uint8_t *hop_ptr;
   uint8_t padding;
@@ -329,9 +329,11 @@ insert_srh_header(void)
   uip_sr_node_t *node;
   uip_ipaddr_t node_addr;
 
-  /* Always insest SRH as first extension header */
-  struct uip_routing_hdr *rh_hdr = (struct uip_routing_hdr *)UIP_IP_PAYLOAD(0);
-  struct uip_rpl_srh_hdr *srh_hdr = (struct uip_rpl_srh_hdr *)(UIP_IP_PAYLOAD(0) + RPL_RH_LEN);
+  struct uip_ext_hdr *hbh_hdr;
+  uint16_t hbh_len;
+  uint8_t *next_ptr;
+  struct uip_routing_hdr *rh_hdr;
+  struct uip_rpl_srh_hdr *srh_hdr;
 
   LOG_INFO("SRH creating source routing header with destination ");
   LOG_INFO_6ADDR(&UIP_IP_BUF->destipaddr);
@@ -391,6 +393,12 @@ insert_srh_header(void)
     path_len++;
   }
 
+  /* Segments Left is one byte, and must count every address. */
+  if(path_len > UINT8_MAX) {
+    LOG_ERR("SRH not inserted: %u addresses are too many\n", path_len);
+    return 0;
+  }
+
   /* Extension header length: fixed headers + (n-1) * (16-ComprI) + (16-ComprE)*/
   ext_len = RPL_RH_LEN + RPL_SRH_LEN
       + (path_len - 1) * (16 - cmpre)
@@ -403,19 +411,42 @@ insert_srh_header(void)
       path_len, cmpri, cmpre, ext_len, padding);
 
   /* Check if there is enough space to store the extension header */
-  if(uip_len + ext_len > UIP_LINK_MTU) {
+  if(uip_len + ext_len > MIN(UIP_LINK_MTU, UIP_BUFSIZE)) {
     LOG_ERR("packet too long: impossible to add source routing header (%u bytes)\n", ext_len);
     return 0;
   }
 
-  /* Move existing ext headers and payload ext_len further */
-  memmove(uip_buf + UIP_IPH_LEN + uip_ext_len + ext_len,
-      uip_buf + UIP_IPH_LEN + uip_ext_len, uip_len - UIP_IPH_LEN);
-  memset(uip_buf + UIP_IPH_LEN + uip_ext_len, 0, ext_len);
+  /*
+   * The SRH goes right after the IPv6 header, unless a Hop-by-Hop
+   * header that is not RPL's is left there. That one must stay first,
+   * so the SRH then goes right after it.
+   */
+  hbh_len = 0;
+  next_ptr = &UIP_IP_BUF->proto;
+  if(UIP_IP_BUF->proto == UIP_PROTO_HBHO) {
+    hbh_hdr = (struct uip_ext_hdr *)UIP_IP_PAYLOAD(0);
+    if(uip_len >= UIP_IPH_LEN + 2) {
+      hbh_len = (hbh_hdr->len + 1) * 8;
+    }
+    if(hbh_len == 0 || UIP_IPH_LEN + hbh_len > uip_len) {
+      LOG_ERR("SRH not inserted: truncated Hop-by-Hop header\n");
+      return 0;
+    }
+    next_ptr = &hbh_hdr->next;
+  }
 
-  /* Insert source routing header (as first ext header) */
-  rh_hdr->next = UIP_IP_BUF->proto;
-  UIP_IP_BUF->proto = UIP_PROTO_ROUTING;
+  /*
+   * Move everything after that point ext_len bytes further, so that
+   * the move ends at uip_len plus the SRH.
+   */
+  memmove(UIP_IP_PAYLOAD(hbh_len + ext_len), UIP_IP_PAYLOAD(hbh_len),
+          uip_len - UIP_IPH_LEN - hbh_len);
+  memset(UIP_IP_PAYLOAD(hbh_len), 0, ext_len);
+
+  rh_hdr = (struct uip_routing_hdr *)UIP_IP_PAYLOAD(hbh_len);
+  srh_hdr = (struct uip_rpl_srh_hdr *)(UIP_IP_PAYLOAD(hbh_len) + RPL_RH_LEN);
+  rh_hdr->next = *next_ptr;
+  *next_ptr = UIP_PROTO_ROUTING;
 
   /* Initialize IPv6 Routing Header */
   rh_hdr->len = (ext_len - 8) / 8;
@@ -553,7 +584,7 @@ insert_hbh_header(void)
 
   /* Insert hop-by-hop header */
   LOG_INFO("creating hop-by-hop option\n");
-  if(uip_len + RPL_HOP_BY_HOP_LEN > UIP_LINK_MTU) {
+  if(uip_len + RPL_HOP_BY_HOP_LEN > MIN(UIP_LINK_MTU, UIP_BUFSIZE)) {
     LOG_ERR("packet too long: impossible to add hop-by-hop option\n");
     return 0;
   }
