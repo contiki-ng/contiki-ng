@@ -384,7 +384,7 @@ insert_srh_header(void)
   SRH or the RPL option (or both) */
 
   while(node != NULL && node != root_node) {
-    if(path_len >= UIP_SR_LINK_NUM || path_len == UINT8_MAX) {
+    if((unsigned)path_len >= UIP_SR_LINK_NUM || path_len == UINT8_MAX) {
       LOG_ERR("SRH path too long\n");
       return 0;
     }
