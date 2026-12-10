@@ -202,6 +202,27 @@ UNIT_TEST(test_parse_reject_invalid)
   UNIT_TEST_END();
 }
 /*---------------------------------------------------------------------------*/
+UNIT_TEST_REGISTER(test_parse_reject_long_mixed,
+                   "Reject mixed notation with too many groups");
+UNIT_TEST(test_parse_reject_long_mixed)
+{
+  static const uint8_t guard[] = { 0xAA, 0xAA, 0xAA, 0xAA };
+  struct {
+    uip_ip6addr_t addr;
+    uint8_t guard[sizeof(guard)];
+  } buf;
+  UNIT_TEST_BEGIN();
+  memset(&buf, 0xAA, sizeof(buf));
+  UNIT_TEST_ASSERT(uiplib_ip6addrconv("1:2:3:4:5:6:7:1.2.3.4",
+                                      &buf.addr) == 0);
+  UNIT_TEST_ASSERT(memcmp(buf.guard, guard, sizeof(guard)) == 0);
+  memset(&buf, 0xAA, sizeof(buf));
+  UNIT_TEST_ASSERT(uiplib_ip6addrconv("::2:3:4:5:6:7:1.2.3.4",
+                                      &buf.addr) == 0);
+  UNIT_TEST_ASSERT(memcmp(buf.guard, guard, sizeof(guard)) == 0);
+  UNIT_TEST_END();
+}
+/*---------------------------------------------------------------------------*/
 /* Printing: standard IPv6 */
 UNIT_TEST_REGISTER(test_print_loopback, "Print ::1");
 UNIT_TEST(test_print_loopback)
@@ -382,6 +403,7 @@ PROCESS_THREAD(run_tests, ev, data)
   UNIT_TEST_RUN(test_parse_v4mapped_mixed);
   UNIT_TEST_RUN(test_parse_full_mixed);
   UNIT_TEST_RUN(test_parse_reject_invalid);
+  UNIT_TEST_RUN(test_parse_reject_long_mixed);
   UNIT_TEST_RUN(test_print_loopback);
   UNIT_TEST_RUN(test_print_link_local);
   UNIT_TEST_RUN(test_print_full);
