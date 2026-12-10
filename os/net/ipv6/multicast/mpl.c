@@ -1401,6 +1401,9 @@ discard:
 static uint8_t
 accept(uint8_t in)
 {
+  static const uint8_t mpl_opt_len[] = {
+    MPL_OPT_LEN_S0, MPL_OPT_LEN_S1, MPL_OPT_LEN_S2, MPL_OPT_LEN_S3
+  };
   static seed_id_t seed_id;
   static uint16_t seq_val;
   static uint8_t S;
@@ -1437,15 +1440,23 @@ accept(uint8_t in)
     LOG_DBG("Next Proto was %u\n", UIP_IP_BUF->proto);
     UIP_MCAST6_STATS_ADD(mcast_bad);
     return UIP_MCAST6_DROP;
-  } else {
-    /* Check the Option Type */
-    if(UIP_EXT_OPT_FIRST->type != HBHO_OPT_TYPE_MPL) {
-      LOG_ERR("Mcast I/O, bad HBHO type\n");
-      UIP_MCAST6_STATS_ADD(mcast_bad);
-      return UIP_MCAST6_DROP;
-    }
   }
+
   lochbhmptr = UIP_EXT_OPT_FIRST;
+  size_t opt_offset = (uint8_t *)lochbhmptr - uip_buf;
+
+  /* Ensure the MPL option contains flags and sequence number. */
+  if(opt_offset + 2 + MPL_OPT_LEN_S0 > uip_len ||
+     lochbhmptr->len < MPL_OPT_LEN_S0) {
+    LOG_ERR("MPL HBH option is too short for its fixed fields\n");
+    UIP_MCAST6_STATS_ADD(mcast_bad);
+    return UIP_MCAST6_DROP;
+  }
+  if(lochbhmptr->type != HBHO_OPT_TYPE_MPL) {
+    LOG_ERR("Mcast I/O, bad HBHO type\n");
+    UIP_MCAST6_STATS_ADD(mcast_bad);
+    return UIP_MCAST6_DROP;
+  }
 
   LOG_DBG("HBHO T=%u, L=%u, M=%u, V=%u, S=%u, SEQ=0x%x\n",
           lochbhmptr->type, lochbhmptr->len, HBH_GET_M(lochbhmptr),
@@ -1463,9 +1474,16 @@ accept(uint8_t in)
     LOG_ERR("Invalid V bit - dropping...\n");
     return UIP_MCAST6_DROP;
   }
-  /* Is this for a known seed and domain? */
   S = HBH_GET_S(lochbhmptr);
-  LOG_DBG("Incoming message S value = %u\n", S);
+
+  /* Validate the MPL option length against the seed ID size. */
+  if(lochbhmptr->len < mpl_opt_len[S] ||
+     4 + (size_t)lochbhmptr->len > ((size_t)UIP_EXT_BUF->len + 1) * 8 ||
+     opt_offset + 2 + mpl_opt_len[S] > uip_len) {
+    LOG_ERR("MPL HBH option is too short for its seed ID\n");
+    UIP_MCAST6_STATS_ADD(mcast_bad);
+    return UIP_MCAST6_DROP;
+  }
 
   if(S == 0) {
     /* Seed ID is the IPV6 Source Address */
