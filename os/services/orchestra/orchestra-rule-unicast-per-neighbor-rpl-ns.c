@@ -44,6 +44,7 @@
 #include "orchestra.h"
 #include "net/ipv6/uip-ds6-route.h"
 #include "net/packetbuf.h"
+#include "net/ipv6/uip-ds6-nbr.h"
 
 static uint16_t slotframe_handle = 0;
 static struct tsch_slotframe *sf_unicast;
@@ -106,14 +107,31 @@ neighbor_updated(const linkaddr_t *linkaddr, uint8_t is_added)
   }
 }
 /*---------------------------------------------------------------------------*/
+/* Is there a Tx link in the unicast slotframe at the timeslot of this neighbor? */
+static int
+has_tx_link_to(const linkaddr_t *addr)
+{
+  uint16_t timeslot = get_node_timeslot(addr);
+  struct tsch_link *l = list_head(sf_unicast->links_list);
+  while(l != NULL) {
+    if(l->timeslot == timeslot && (l->link_options & LINK_OPTION_TX)) {
+      return 1;
+    }
+    l = list_item_next(l);
+  }
+  return 0;
+}
+/*---------------------------------------------------------------------------*/
 static int
 select_packet(uint16_t *slotframe, uint16_t *timeslot, uint16_t *channel_offset)
 {
-  /* Select data packets we have a unicast link to */
+  /* Select data packets we have a unicast link to. Packets to a neighbor without
+   * a Tx link fall through to the next rule (default_common). */
   const linkaddr_t *dest = packetbuf_addr(PACKETBUF_ADDR_RECEIVER);
   if(packetbuf_attr(PACKETBUF_ATTR_FRAME_TYPE) == FRAME802154_DATAFRAME
      && !orchestra_is_root_schedule_active(dest)
-     && !linkaddr_cmp(dest, &linkaddr_null)) {
+     && !linkaddr_cmp(dest, &linkaddr_null)
+     && has_tx_link_to(dest)) {
     if(slotframe != NULL) {
       *slotframe = slotframe_handle;
     }
@@ -135,7 +153,12 @@ new_time_source(const struct tsch_neighbor *old, const struct tsch_neighbor *new
   if(new != old) {
     const linkaddr_t *old_addr = tsch_queue_get_nbr_address(old);
     const linkaddr_t *new_addr = tsch_queue_get_nbr_address(new);
-    remove_uc_link(old_addr);
+    /* Keep the Tx link of the old time source if it is still a neighbor: it was
+     * also installed by neighbor_updated(), and remove_uc_link() removes every
+     * link at that timeslot. */
+    if(old_addr != NULL && uip_ds6_nbr_ll_lookup((const uip_lladdr_t *)old_addr) == NULL) {
+      remove_uc_link(old_addr);
+    }
     add_uc_link(new_addr);
   }
 }
