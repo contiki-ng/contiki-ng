@@ -49,6 +49,22 @@ int rtimer_arch_check(void);
 int rtimer_arch_pending(void);
 rtimer_clock_t rtimer_arch_next(void);
 
+#ifdef COOJA_CONF_EXACT_BUSYWAIT
+#define COOJA_EXACT_BUSYWAIT COOJA_CONF_EXACT_BUSYWAIT
+#else
+#define COOJA_EXACT_BUSYWAIT 1
+#endif
+
+#if COOJA_EXACT_BUSYWAIT
+/** \brief Yield to Cooja and ask to be woken no later than the deadline.
+ * Set COOJA_CONF_EXACT_BUSYWAIT to 0 to restore the old behaviour of
+ * waking the mote once per simulated millisecond. */
+void cooja_busywait_yield(rtimer_clock_t deadline);
+#define COOJA_BUSYWAIT_YIELD(deadline) cooja_busywait_yield(deadline)
+#else
+#define COOJA_BUSYWAIT_YIELD(deadline) cooja_mt_yield()
+#endif
+
 /** \brief A platform-specific implementation that calls cooja_mt_yield()
  * periodically. Without this, Cooja will get stuck in the busy-loop
  * without ever updating the current rtimer time. */
@@ -57,7 +73,7 @@ rtimer_clock_t rtimer_arch_next(void);
     bool c;                                                         \
     while(!(c = cond) && RTIMER_CLOCK_LT(RTIMER_NOW(), (t0) + (max_time))) { \
       simProcessRunValue = 1;                                       \
-      cooja_mt_yield();                                             \
+      COOJA_BUSYWAIT_YIELD((t0) + (max_time));                      \
     }                                                               \
     c;                                                              \
   })
