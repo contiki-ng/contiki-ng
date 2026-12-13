@@ -44,7 +44,10 @@ PROCESS_THREAD(node_process, ev, data)
   etimer_set(&et, CLOCK_SECOND);
   PROCESS_WAIT_EVENT_UNTIL(etimer_expired(&et));
 
-  rtimer_set(&rt, RTIMER_NOW() + RTIMER_SECOND / 100, 0, measure, NULL);
+  /* The first 400 us wait straddles the process wait's deadline. The
+   * process cannot resume until the rtimer callback returns. */
+  rtimer_set(&rt, RTIMER_NOW() + US_TO_RTIMERTICKS(1000), 0, measure, NULL);
+  RTIMER_BUSYWAIT(US_TO_RTIMERTICKS(1200));
   PROCESS_WAIT_EVENT_UNTIL(ev == PROCESS_EVENT_POLL);
 
   for(i = 0; i < NUM_WAITS; i++) {

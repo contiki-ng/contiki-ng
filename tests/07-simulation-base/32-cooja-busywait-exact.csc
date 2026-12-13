@@ -54,14 +54,9 @@ $(MAKE) -j$(CPUS) node.cooja TARGET=cooja</commands>
       <script>/*
  * A busy-wait that ends by timeout must end at its deadline.
  *
- * On the Cooja mote RTIMER_BUSYWAIT_UNTIL_ABS() yields to Cooja, which wakes
- * the mote again only one simulated millisecond later. Without
- * COOJA_CONF_EXACT_BUSYWAIT every timed-out busy-wait is rounded up to whole
- * milliseconds: an empty TSCH receive slot listens 3000 us instead of
- * 2200 us, which inflates radio-on time.
- *
- * The node busy-waits 400, 1800, 2200 and 2600 us from an rtimer callback,
- * as TSCH does, and reports how long each wait took.
+ * An rtimer callback starts 1000 us into a 1200 us process busy-wait.
+ * Its 400 us wait must finish on time even though the process deadline
+ * passes first. The callback then checks 1800, 2200 and 2600 us waits.
  */
 TIMEOUT(10000, log.testFailed());
 

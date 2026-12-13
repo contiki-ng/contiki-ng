@@ -79,14 +79,12 @@ export_wakeup(void)
 void
 cooja_busywait_yield(rtimer_clock_t deadline)
 {
-  /* Waits nest: the process thread runs only while the rtimer thread is not
-   * itself in a busy-wait, so the outer wait is restored on return. */
+  /* An rtimer callback blocks the process thread, so only the inner
+   * wait's deadline matters until the callback returns. */
   int prev_active = bw_active;
   rtimer_clock_t prev_deadline = bw_deadline;
 
-  if(!bw_active || RTIMER_CLOCK_LT(deadline, bw_deadline)) {
-    bw_deadline = deadline;
-  }
+  bw_deadline = deadline;
   bw_active = 1;
   export_wakeup();
   cooja_mt_yield();
