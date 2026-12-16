@@ -262,7 +262,7 @@ struct mpl_hbho_s2 {
   uint8_t len;
   uint8_t flags;
   uint8_t seq;
-  uint64_t seed_id;
+  uint8_t seed_id[8];
   struct uip_ext_hdr_opt_padn padn;
 };
 struct mpl_hbho_s3 {
