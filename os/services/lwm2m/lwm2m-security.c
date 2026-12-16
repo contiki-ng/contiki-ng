@@ -288,6 +288,7 @@ lwm2m_security_add_server(uint16_t instance_id,
           sizeof(resources) / sizeof(lwm2m_resource_id_t);
         list_add(instances_list, &instances[i].instance);
         server = &instances[i];
+        break;
       }
     }
     if(server == NULL) {
