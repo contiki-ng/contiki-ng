@@ -37,7 +37,9 @@
  *         so a write to an existing instance must be refused whatever
  *         the content format and whether or not the request has a token.
  *         A writable resource, the Server object's lifetime, is the
- *         control: it must still accept the same kind of write.
+ *         control: it must still accept the same kind of write. A request
+ *         that creates an instance may write its create-only resources,
+ *         but a later request may not, even with the same token.
  */
 
 #include "contiki.h"
@@ -95,6 +97,27 @@ put(const char *path, int format, const uint8_t *token, size_t token_len,
   coap_call_handlers(&request, &response, response_buf, sizeof(response_buf),
                      NULL);
   return response.code;
+}
+/*---------------------------------------------------------------------------*/
+static lwm2m_security_server_t *
+find_security(uint16_t instance_id)
+{
+  lwm2m_security_server_t *s;
+
+  for(s = lwm2m_security_get_first(); s != NULL;
+      s = lwm2m_security_get_next(s)) {
+    if(s->instance.instance_id == instance_id) {
+      return s;
+    }
+  }
+  return NULL;
+}
+/*---------------------------------------------------------------------------*/
+static bool
+has_seed_key(const lwm2m_security_server_t *s)
+{
+  return s != NULL && s->secret_key_len == 4 &&
+         memcmp(s->secret_key, "seed", 4) == 0;
 }
 /*---------------------------------------------------------------------------*/
 static bool
@@ -157,6 +180,34 @@ UNIT_TEST(test_tlv_write_to_key)
   UNIT_TEST_END();
 }
 /*---------------------------------------------------------------------------*/
+UNIT_TEST_REGISTER(test_write_after_create,
+                   "only the creating request may write create-only resources");
+UNIT_TEST(test_write_after_create)
+{
+  /* TLV resource 5 (the secret key) with the four-byte value "seed". */
+  static const uint8_t seed_tlv[] = { 0xc4, 0x05, 's', 'e', 'e', 'd' };
+
+  UNIT_TEST_BEGIN();
+
+  /* Created by a request without a token; a later one has none either. */
+  UNIT_TEST_ASSERT(put("0/1", LWM2M_TLV, NULL, 0,
+                       seed_tlv, sizeof(seed_tlv)) == CHANGED_2_04);
+  UNIT_TEST_ASSERT(has_seed_key(find_security(1)));
+  UNIT_TEST_ASSERT(put("0/1", LWM2M_TLV, NULL, 0,
+                       evil_tlv, sizeof(evil_tlv)) == METHOD_NOT_ALLOWED_4_05);
+  UNIT_TEST_ASSERT(has_seed_key(find_security(1)));
+
+  /* Created by a request with a token; a later one uses the same token. */
+  UNIT_TEST_ASSERT(put("0/2", LWM2M_TLV, token, sizeof(token),
+                       seed_tlv, sizeof(seed_tlv)) == CHANGED_2_04);
+  UNIT_TEST_ASSERT(has_seed_key(find_security(2)));
+  UNIT_TEST_ASSERT(put("0/2", LWM2M_TLV, token, sizeof(token),
+                       evil_tlv, sizeof(evil_tlv)) == METHOD_NOT_ALLOWED_4_05);
+  UNIT_TEST_ASSERT(has_seed_key(find_security(2)));
+
+  UNIT_TEST_END();
+}
+/*---------------------------------------------------------------------------*/
 UNIT_TEST_REGISTER(test_text_write_to_writable,
                    "a plain-text write to a writable resource is accepted");
 UNIT_TEST(test_text_write_to_writable)
@@ -197,11 +248,13 @@ PROCESS_THREAD(run_tests, ev, data)
   UNIT_TEST_RUN(test_text_write_to_key);
   UNIT_TEST_RUN(test_untokened_write_to_key);
   UNIT_TEST_RUN(test_tlv_write_to_key);
+  UNIT_TEST_RUN(test_write_after_create);
   UNIT_TEST_RUN(test_text_write_to_writable);
 
   if(!UNIT_TEST_PASSED(test_text_write_to_key) ||
      !UNIT_TEST_PASSED(test_untokened_write_to_key) ||
      !UNIT_TEST_PASSED(test_tlv_write_to_key) ||
+     !UNIT_TEST_PASSED(test_write_after_create) ||
      !UNIT_TEST_PASSED(test_text_write_to_writable)) {
     printf("=check-me= FAILED\n");
     printf("---\n");

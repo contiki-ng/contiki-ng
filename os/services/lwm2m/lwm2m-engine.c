@@ -135,17 +135,16 @@ static coap_handler_status_t lwm2m_handler_callback(coap_message_t *request,
 static lwm2m_object_instance_t *
 next_object_instance(const lwm2m_context_t *context, lwm2m_object_t *object, lwm2m_object_instance_t *last);
 
+/*
+ * The instance that the current request has created, if any. Only that
+ * request may write its create-only resources, so the record is cleared
+ * as each request arrives.
+ */
 static struct {
   uint16_t object_id;
   uint16_t instance_id;
-  uint16_t token_len;
-  uint8_t token[COAP_TOKEN_LEN];
-  /* in the future also a timeout */
 } created = {
-  /*
-   * No instance has been created yet. Zero would name instance 0 of the
-   * Security object, as if a request without a token had created it.
-   */
+  /* Zero would name instance 0 of the Security object. */
   .instance_id = LWM2M_OBJECT_INSTANCE_NONE
 };
 
@@ -977,8 +976,6 @@ get_or_create_instance(lwm2m_context_t *ctx, lwm2m_object_t *object,
       }
       created.instance_id = instance->instance_id;
       created.object_id = instance->object_id;
-      created.token_len = MIN(COAP_TOKEN_LEN, ctx->request->token_len);
-      memcpy(&created.token, ctx->request->token, created.token_len);
     }
   }
   return instance;
@@ -998,10 +995,7 @@ check_write(lwm2m_context_t *ctx, lwm2m_object_instance_t *instance, int rid)
         }
         if(RSC_UNSPECIFIED(instance->resource_ids[i]) &&
            created.instance_id == instance->instance_id &&
-           created.object_id == instance->object_id &&
-           created.token_len == ctx->request->token_len &&
-           memcmp(&created.token, ctx->request->token,
-                  created.token_len) == 0) {
+           created.object_id == instance->object_id) {
           /* yes - writeable at create - never otherwise - sec / srv */
           return 1;
         }
@@ -1011,10 +1005,7 @@ check_write(lwm2m_context_t *ctx, lwm2m_object_instance_t *instance, int rid)
   }
   /* Resource did not exist... - Ignore to avoid problems. */
   if(created.instance_id == instance->instance_id &&
-     created.object_id == instance->object_id &&
-     created.token_len == ctx->request->token_len &&
-     memcmp(&created.token, ctx->request->token,
-            created.token_len) == 0) {
+     created.object_id == instance->object_id) {
     LOG_DBG("Ignoring resource %u/%u/%d in newly created instance\n",
             created.object_id, created.instance_id, rid);
     return 1;
@@ -1391,6 +1382,9 @@ lwm2m_handler_callback(coap_message_t *request, coap_message_t *response,
   lwm2m_status_t success;
   lwm2m_buffer_t inbuf;
   lwm2m_buffer_t outbuf;
+
+  /* Nothing has been created by this request yet. */
+  created.instance_id = LWM2M_OBJECT_INSTANCE_NONE;
 
   /* Initialize the context */
   memset(&context, 0, sizeof(context));
