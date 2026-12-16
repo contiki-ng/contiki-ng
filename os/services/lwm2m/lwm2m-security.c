@@ -123,6 +123,9 @@ delete_instance(uint16_t instance_id, lwm2m_status_t *status)
     while((instance = list_pop(instances_list)) != NULL) {
       instance->instance_id = LWM2M_OBJECT_INSTANCE_NONE;
     }
+    if(status) {
+      *status = LWM2M_STATUS_OK;
+    }
     return 1;
   }
 
@@ -130,9 +133,15 @@ delete_instance(uint16_t instance_id, lwm2m_status_t *status)
   if(instance != NULL) {
     instance->instance_id = LWM2M_OBJECT_INSTANCE_NONE;
     list_remove(instances_list, instance);
+    if(status) {
+      *status = LWM2M_STATUS_OK;
+    }
     return 1;
   }
 
+  if(status) {
+    *status = LWM2M_STATUS_NOT_FOUND;
+  }
   return 0;
 }
 /*---------------------------------------------------------------------------*/

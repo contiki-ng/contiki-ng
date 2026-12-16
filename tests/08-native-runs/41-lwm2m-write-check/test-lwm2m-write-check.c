@@ -40,6 +40,7 @@
  *         control: it must still accept the same kind of write. A request
  *         that creates an instance may write its create-only resources,
  *         but a later request may not, even with the same token.
+ *         Deleting a Security instance must report whether it existed.
  */
 
 #include "contiki.h"
@@ -66,19 +67,20 @@ static uint8_t response_buf[128];
 static uint16_t mid;
 /*---------------------------------------------------------------------------*/
 /*
- * Sends a PUT with the given path, content format (or none, if format is
- * negative), token and payload through the CoAP handlers, and returns the
- * response code.
+ * Sends a request with the given method, path, content format (or none, if
+ * format is negative), token and payload through the CoAP handlers, and
+ * returns the response code.
  */
 static unsigned
-put(const char *path, int format, const uint8_t *token, size_t token_len,
-    const uint8_t *payload, size_t payload_len)
+send_request(coap_method_t method, const char *path, int format,
+             const uint8_t *token, size_t token_len,
+             const uint8_t *payload, size_t payload_len)
 {
   coap_message_t request;
   coap_message_t response;
   size_t len;
 
-  coap_init_message(&request, COAP_TYPE_CON, COAP_PUT, ++mid);
+  coap_init_message(&request, COAP_TYPE_CON, method, ++mid);
   coap_set_header_uri_path(&request, path);
   if(format >= 0) {
     coap_set_header_content_format(&request, format);
@@ -97,6 +99,14 @@ put(const char *path, int format, const uint8_t *token, size_t token_len,
   coap_call_handlers(&request, &response, response_buf, sizeof(response_buf),
                      NULL);
   return response.code;
+}
+/*---------------------------------------------------------------------------*/
+static unsigned
+put(const char *path, int format, const uint8_t *token, size_t token_len,
+    const uint8_t *payload, size_t payload_len)
+{
+  return send_request(COAP_PUT, path, format, token, token_len,
+                      payload, payload_len);
 }
 /*---------------------------------------------------------------------------*/
 static lwm2m_security_server_t *
@@ -208,6 +218,22 @@ UNIT_TEST(test_write_after_create)
   UNIT_TEST_END();
 }
 /*---------------------------------------------------------------------------*/
+UNIT_TEST_REGISTER(test_delete_security,
+                   "deleting a Security instance reports whether it existed");
+UNIT_TEST(test_delete_security)
+{
+  UNIT_TEST_BEGIN();
+
+  UNIT_TEST_ASSERT(find_security(2) != NULL);
+  UNIT_TEST_ASSERT(send_request(COAP_DELETE, "0/2", -1, NULL, 0,
+                                NULL, 0) == DELETED_2_02);
+  UNIT_TEST_ASSERT(find_security(2) == NULL);
+  UNIT_TEST_ASSERT(send_request(COAP_DELETE, "0/2", -1, NULL, 0,
+                                NULL, 0) == NOT_FOUND_4_04);
+
+  UNIT_TEST_END();
+}
+/*---------------------------------------------------------------------------*/
 UNIT_TEST_REGISTER(test_text_write_to_writable,
                    "a plain-text write to a writable resource is accepted");
 UNIT_TEST(test_text_write_to_writable)
@@ -249,12 +275,14 @@ PROCESS_THREAD(run_tests, ev, data)
   UNIT_TEST_RUN(test_untokened_write_to_key);
   UNIT_TEST_RUN(test_tlv_write_to_key);
   UNIT_TEST_RUN(test_write_after_create);
+  UNIT_TEST_RUN(test_delete_security);
   UNIT_TEST_RUN(test_text_write_to_writable);
 
   if(!UNIT_TEST_PASSED(test_text_write_to_key) ||
      !UNIT_TEST_PASSED(test_untokened_write_to_key) ||
      !UNIT_TEST_PASSED(test_tlv_write_to_key) ||
      !UNIT_TEST_PASSED(test_write_after_create) ||
+     !UNIT_TEST_PASSED(test_delete_security) ||
      !UNIT_TEST_PASSED(test_text_write_to_writable)) {
     printf("=check-me= FAILED\n");
     printf("---\n");
