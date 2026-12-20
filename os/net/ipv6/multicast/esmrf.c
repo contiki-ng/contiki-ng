@@ -136,6 +136,13 @@ icmp_output()
   rpl_dag_t *dag_t;
 
   struct multicast_on_behalf *mob;
+
+  if(uip_slen > UIP_BUFSIZE - UIP_IPH_LEN - UIP_ICMPH_LEN - UIP_ICMP_MOB) {
+    PRINTF("ESMRF: Datagram too long to send on behalf\n");
+    uipbuf_clear();
+    return;
+  }
+
   mob = (struct multicast_on_behalf *)UIP_ICMP_PAYLOAD;
   memmove(&mob->mcast_payload, &uip_buf[UIP_IPUDPH_LEN], uip_slen);
 
