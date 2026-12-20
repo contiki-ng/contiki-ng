@@ -122,6 +122,8 @@ void lwm2m_rd_client_set_update_rd(void);
 void lwm2m_rd_client_set_automatic_update(lwm2m_session_info_t *session_info, int update);
 /* trigger an immediate update */
 void lwm2m_rd_client_update_triggered(const coap_endpoint_t *server_ep);
+/* Check whether an endpoint is the LwM2M or bootstrap server of a session */
+int lwm2m_rd_client_is_server_endpoint(const coap_endpoint_t *ep);
 
 int  lwm2m_rd_client_deregister(lwm2m_session_info_t *session_info);
 void lwm2m_rd_client_init(const char *ep);
