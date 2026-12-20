@@ -184,6 +184,13 @@ icmp_output()
 static void
 icmp_input()
 {
+  if(c == NULL) {
+    PRINTF("ESMRF: ICMPv6 In, no UDP connection\n");
+    ESMRF_STATS_ADD(icmp_bad);
+    uipbuf_clear();
+    return;
+  }
+
 #if UIP_CONF_IPV6_CHECKS
   if(UIP_ICMP_BUF->icode != ESMRF_ICMP_CODE) {
     PRINTF("ESMRF: ICMPv6 In, bad ICMP code\n");
