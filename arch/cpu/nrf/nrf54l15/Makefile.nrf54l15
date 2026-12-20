@@ -104,26 +104,66 @@ CONTIKI_SOURCEFILES += tz-minimal-platform.c
 endif
 endif
 
-# OpenOCD programming (boards with NRF54L15_OPENOCD_CFG).
-# Usage: make TARGET=nrf BOARD=nrf54l15/xiao hello-world.flash
+# OpenOCD programming (boards with NRF54L15_OPENOCD_CFG), e.g.
+#   make TARGET=nrf BOARD=nrf54l15/xiao hello-world.upload
+# Writing and verifying each follow a secure reset-halt, so no firmware
+# protection (TrustZone, RRAM permissions) is active; this also recovers
+# a board halted by a failed flash. openocd is required.
 #
-# The device is reset through the board config's secure reset and
-# halted at the reset vector before programming, so that no firmware
-# configuration (TrustZone memory protection, RRAM write permissions)
-# is live while the image is written; this also recovers a board left
-# halted by a failed flash. The image is verified after a second
-# reset-halt, again before any firmware runs, since a TrustZone secure
-# world would make OpenOCD's on-target verification fault, and the
-# core is then released. NRF_UPLOAD_SN selects the probe by its USB
-# serial number when several CMSIS-DAP probes are attached; OpenOCD
-# otherwise takes the first one it finds. Such a board has no other
-# programmer, so a missing openocd is an error.
+# Probe selection: NRF_UPLOAD_SN, PORT, or the only attached probe with
+# NRF54L15_OPENOCD_USB_ID (needs nrfutil and jq). With several, .upload
+# lists them and .upload-all programs all; without the lookup, OpenOCD
+# takes the first probe its configuration accepts.
 ifneq ($(NRF54L15_OPENOCD_CFG),)
+
+# The lookup finds the onboard probe, not one given by OPENOCD_INTERFACE.
+ifneq ($(OPENOCD_INTERFACE),)
+  NRF54L15_OPENOCD_USB_ID =
+endif
+
+ifneq ($(NRF54L15_OPENOCD_USB_ID),)
+  NRF_OPENOCD_SERIALS = command -v $(NRFUTIL) >/dev/null 2>&1 && command -v jq >/dev/null 2>&1 && NRFUTIL=$(NRFUTIL) $(CONTIKI)/tools/nrf/nrf-serials --usb-id $(NRF54L15_OPENOCD_USB_ID)
+  ifneq ($(filter %.upload %.flash,$(MAKECMDGOALS)),)
+    ifeq ($(NRF_UPLOAD_SN),)
+      ifeq ($(origin PORT),command line)
+        NRF_PORT_SN := $(shell $(NRF_OPENOCD_SERIALS) --port $(PORT) 2>/dev/null)
+        ifeq ($(NRF_PORT_SN),)
+          NRF_OPENOCD_SELECT_ERROR = Could not find an attached $(BOARD) probe with serial port $(PORT) (the lookup needs nrfutil and jq)
+        endif
+      else
+        NRF_ATTACHED_SNRS := $(shell $(NRF_OPENOCD_SERIALS) 2>/dev/null)
+        ifneq ($(word 2,$(NRF_ATTACHED_SNRS)),)
+          NRF_OPENOCD_SELECT_ERROR = Cannot select the probe to program (attached: $(NRF_ATTACHED_SNRS))
+        endif
+      endif
+    endif
+  endif
+endif
+
+NRF_OPENOCD_SN = $(or $(NRF_UPLOAD_SN),$(NRF_PORT_SN),$(strip $(NRF_ATTACHED_SNRS)))
+NRF_OPENOCD_CHECK = @command -v openocd >/dev/null 2>&1 || { echo 'ERROR: openocd not found; $(BOARD) is programmed with OpenOCD 0.12.0 or newer.' >&2; exit 1; }
+NRF_OPENOCD_SELECT_CHECK = $(if $(NRF_OPENOCD_SELECT_ERROR),@{ echo 'ERROR: $(NRF_OPENOCD_SELECT_ERROR).'; echo 'Specify the probe with NRF_UPLOAD_SN=<serial number> or program all attached boards with the .upload-all target.'; } >&2; exit 1)
+
+# $(1): the probe's serial number, or empty; $(2): the image.
+nrf54l15-openocd = openocd $(if $(1),-c "adapter serial $(1)") \
+	-f $(NRF54L15_OPENOCD_CFG) \
+	-c "init; nrf54l-reset-halt; nrf54l-load $(2); nrf54l-reset-halt; verify_image $(2); nrf54l-run; shutdown"
+
 %.flash %.upload: $(OUT_HEX)
-	@command -v openocd >/dev/null 2>&1 || { echo 'ERROR: openocd not found; $(BOARD) is programmed with OpenOCD 0.12.0 or newer.' >&2; exit 1; }
-	openocd $(if $(NRF_UPLOAD_SN),-c "adapter serial $(NRF_UPLOAD_SN)") \
-		-f $(NRF54L15_OPENOCD_CFG) \
-		-c "init; nrf54l-reset-halt; nrf54l-load $<; nrf54l-reset-halt; verify_image $<; nrf54l-run; shutdown"
+	$(NRF_OPENOCD_CHECK)
+	$(NRF_OPENOCD_SELECT_CHECK)
+	$(call nrf54l15-openocd,$(NRF_OPENOCD_SN),$<)
+
+ifneq ($(NRF54L15_OPENOCD_USB_ID),)
+%.upload-all: $(OUT_HEX)
+	$(NRF_OPENOCD_CHECK)
+	@serials=$$($(NRF_OPENOCD_SERIALS)) || { echo 'ERROR: No $(BOARD) probes to program (the lookup needs nrfutil and jq).' >&2; exit 1; }; \
+	for sn in $$serials; do \
+	  echo "Programming $$sn"; \
+	  $(call nrf54l15-openocd,$$sn,$<) || exit 1; \
+	done
+endif
+
 else
 # .flash is kept as an alias of the nrfutil .upload rule.
 %.flash: %.upload ;

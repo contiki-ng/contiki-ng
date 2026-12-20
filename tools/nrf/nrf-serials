@@ -30,7 +30,8 @@
 # SPDX-License-Identifier: BSD-3-Clause
 #
 # Print the serial numbers (one per line) of all attached Nordic
-# Semiconductor J-Link debug probes, using "nrfutil device list".
+# Semiconductor J-Link debug probes, or of the devices with a given USB
+# ID, using "nrfutil device list".
 
 set -e
 
@@ -38,12 +39,17 @@ PROGRAM="${0##*/}"
 
 usage() {
     cat <<EOF
-Usage: $PROGRAM [-h] [--traits <traits>] [--port <serial port>] [device family]
+Usage: $PROGRAM [-h] [--traits <traits> | --usb-id <vid:pid>]
+       [--port <serial port>] [device family]
 
 Print the serial numbers (one per line) of attached Nordic Semiconductor
 devices, using "nrfutil device list". By default, only J-Link debug
 probes are considered; use --traits to select other device types, e.g.
 "nordicDfu,nordicUsb" for DFU-capable dongles (the list is an OR filter).
+
+With --usb-id, devices are selected by their USB vendor and product ID
+instead of by traits, e.g. "2886:0066" for the CMSIS-DAP probe of the
+Seeed Studio XIAO nRF54L15. This requires jq.
 
 With --port, print the serial number of the device that owns the given
 serial port instead. Serial port lookup requires jq.
@@ -56,6 +62,8 @@ devkit's board controller; devices whose family cannot be determined
 Options:
   --traits <traits>     Only consider devices with one of the given
                         comma-separated device traits (default: jlink)
+  --usb-id <vid:pid>    Only consider devices with the given USB vendor
+                        and product ID (hexadecimal) instead of traits
   --port <serial port>  Print the serial number of the device owning
                         the given serial port
   -h, --help            Show this help and exit
@@ -74,6 +82,7 @@ EOF
 FAMILY=
 PORT=
 TRAITS=jlink
+USB_ID=
 
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -95,6 +104,14 @@ while [[ $# -gt 0 ]]; do
                 exit 2
             fi
             TRAITS="$2"
+            shift
+            ;;
+        --usb-id)
+            if [[ $# -lt 2 || ! "$2" =~ ^[0-9a-fA-F]{1,4}:[0-9a-fA-F]{1,4}$ ]]; then
+                echo "$PROGRAM: --usb-id requires an argument <vid:pid>" >&2
+                exit 2
+            fi
+            USB_ID="$2"
             shift
             ;;
         -*)
@@ -122,6 +139,25 @@ if [[ -n "$FAMILY" ]]; then
     family_filter="$(echo "$FAMILY" | tr '[:lower:]' '[:upper:]')_FAMILY"
 fi
 
+# Device selection: by traits, or by USB ID among all attached devices.
+# nrfutil reports the USB IDs as numbers.
+list_args=(--traits "$TRAITS")
+selection="traits $TRAITS"
+usb_vid=-1
+usb_pid=-1
+if [[ -n "$USB_ID" ]]; then
+    if ! command -v jq >/dev/null 2>&1; then
+        echo "$PROGRAM: selection by USB ID requires jq" >&2
+        exit 1
+    fi
+    list_args=()
+    selection="USB ID $USB_ID"
+    usb_vid=$((16#${USB_ID%%:*}))
+    usb_pid=$((16#${USB_ID##*:}))
+fi
+jq_usb_args=(--argjson vid "$usb_vid" --argjson pid "$usb_pid")
+jq_usb_filter='select($vid < 0 or (.usb.device.descriptor.idVendor == $vid and .usb.device.descriptor.idProduct == $pid))'
+
 if [[ -n "$PORT" ]]; then
     # Serial port lookup: print the serial number of the device that
     # owns the given serial port.
@@ -129,13 +165,14 @@ if [[ -n "$PORT" ]]; then
         echo "$PROGRAM: serial port lookup requires jq" >&2
         exit 1
     fi
-    device_output=$("$NRFUTIL" device list --traits "$TRAITS" --json-pretty --skip-overhead 2>/dev/null) || {
+    device_output=$("$NRFUTIL" device list "${list_args[@]}" --json-pretty --skip-overhead 2>/dev/null) || {
         echo "$PROGRAM: failed to run \"$NRFUTIL device list\"" >&2
         exit 1
     }
     serial_numbers=$(printf '%s\n' "$device_output" \
-        | jq -r --arg fam "$family_filter" --arg port "$PORT" \
+        | jq -r --arg fam "$family_filter" --arg port "$PORT" "${jq_usb_args[@]}" \
             '.devices[]?
+             | '"$jq_usb_filter"'
              | select($fam == "" or (.devkit.deviceFamily // "") == $fam)
              | select(any(.serialPorts[]?; .comName == $port or .path == $port))
              | .serialNumber // empty' \
@@ -150,7 +187,7 @@ fi
 
 # The default traits filter jlink excludes USB-CDC-only devices (e.g.
 # dongles) that the J-Link-based program command cannot flash.
-device_output=$("$NRFUTIL" device list --traits "$TRAITS" --json-pretty --skip-overhead 2>/dev/null) || {
+device_output=$("$NRFUTIL" device list "${list_args[@]}" --json-pretty --skip-overhead 2>/dev/null) || {
     echo "$PROGRAM: failed to run \"$NRFUTIL device list\"" >&2
     exit 1
 }
@@ -158,8 +195,8 @@ device_output=$("$NRFUTIL" device list --traits "$TRAITS" --json-pretty --skip-o
 # Extract serial numbers using jq (if available) or fall back to grep/sed
 if command -v jq >/dev/null 2>&1; then
     serial_numbers=$(printf '%s\n' "$device_output" \
-        | jq -r --arg fam "$family_filter" \
-            '.devices[]? | select($fam == "" or (.devkit.deviceFamily // "") == $fam) | .serialNumber // empty' \
+        | jq -r --arg fam "$family_filter" "${jq_usb_args[@]}" \
+            '.devices[]? | '"$jq_usb_filter"' | select($fam == "" or (.devkit.deviceFamily // "") == $fam) | .serialNumber // empty' \
             2>/dev/null | sort -u)
 else
     # Family filtering must not silently degrade to listing all attached
@@ -179,7 +216,7 @@ else
 fi
 
 if [[ -z "$serial_numbers" ]]; then
-    echo "$PROGRAM: no attached devices with traits $TRAITS found${family_filter:+ for family $FAMILY}" >&2
+    echo "$PROGRAM: no attached devices with $selection found${family_filter:+ for family $FAMILY}" >&2
     exit 1
 fi
 
