@@ -188,11 +188,13 @@ icmp_input()
   if(UIP_ICMP_BUF->icode != ESMRF_ICMP_CODE) {
     PRINTF("ESMRF: ICMPv6 In, bad ICMP code\n");
     ESMRF_STATS_ADD(icmp_bad);
+    uipbuf_clear();
     return;
   }
   if(UIP_IP_BUF->ttl <= 1) {
     PRINTF("ESMRF: ICMPv6 In, bad TTL\n");
     ESMRF_STATS_ADD(icmp_bad);
+    uipbuf_clear();
     return;
   }
 #endif
