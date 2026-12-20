@@ -97,7 +97,7 @@ static struct esmrf_stats stats;
 /* Internal Data */
 /*---------------------------------------------------------------------------*/
 static struct ctimer mcast_periodic;
-static uint8_t mcast_len;
+static uint16_t mcast_len;
 static uip_buf_t mcast_buf;
 static uint8_t fwd_delay;
 static uint8_t fwd_spread;
