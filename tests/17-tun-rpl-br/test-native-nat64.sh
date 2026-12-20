@@ -34,7 +34,7 @@ fi
 THIS_DIR="$(cd "$(dirname "$0")" && pwd)"
 ECHO_LOG="$THIS_DIR/$BASENAME.echo.log"
 ECHO_PIDFILE="$THIS_DIR/$BASENAME.echo.pid"
-BR_LOG="$THIS_DIR/$BASENAME.brlog"
+BR_LOG="$THIS_DIR/$BASENAME.br.log"
 COOJA_LOG="$THIS_DIR/COOJA.testlog"
 
 UDP_PORT=5557
