@@ -197,7 +197,13 @@ icmp_input()
   }
 #endif
 
-  uip_remove_ext_hdr();
+  if(!uip_remove_ext_hdr() ||
+     uip_len < uip_l3_icmp_hdr_len + UIP_ICMP_MOB) {
+    PRINTF("ESMRF: ICMPv6 In, bad length\n");
+    ESMRF_STATS_ADD(icmp_bad);
+    uipbuf_clear();
+    return;
+  }
 
   PRINTF("ESMRF: ICMPv6 In from ");
   PRINT6ADDR(&UIP_IP_BUF->srcipaddr);
