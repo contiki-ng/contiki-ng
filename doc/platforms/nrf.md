@@ -119,7 +119,8 @@ set on the compilation command line:
 * `PORT=<serial port>`  
   Selects the device to program by one of its serial ports (as listed by
   `tools/motelist` or `make motelist-all`), when `NRF_UPLOAD_SN` is not
-  given. Works for both DKs and dongles. Since `PORT` is also used by the
+  given. Works for DKs, dongles and the XIAO nRF54L15, and requires
+  nrfutil (and jq for the XIAO). Since `PORT` is also used by the
   `login` target, the same variable selects the node for both programming
   and serial output. Only a `PORT` given on the make command line selects
   the device to program; a `PORT` from the environment is ignored for
@@ -308,8 +309,10 @@ is an alias.
   RRAM with `load_image` and never invokes an OpenOCD flash driver. The
   board-specific `openocd.cfg` is selected automatically by the Makefile and
   accepts only the XIAO's own probe. With several XIAOs attached,
-  `NRF_UPLOAD_SN` (the probe's USB serial number) selects one; otherwise
-  OpenOCD takes the first. `NRF_RECOVER` does not apply.
+  `NRF_UPLOAD_SN` (the probe's USB serial number) or `PORT` selects one and
+  `.upload-all` programs them all. `PORT` and `.upload-all` require nrfutil
+  and jq; without them, OpenOCD takes the first XIAO. `NRF_RECOVER` does
+  not apply.
 
 **Persistent storage.** Build with `MAKE_WITH_XMEM=1` to get the xmem API
 (`os/dev/xmem.h`) over a region of the internal RRAM, so that storage such as

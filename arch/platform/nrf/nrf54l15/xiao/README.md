@@ -90,8 +90,11 @@ The Makefile will automatically:
 The XIAO is programmed with OpenOCD over its onboard CMSIS-DAP; `.upload`
 is the same target. Only the XIAO's own probe is used, so other CMSIS-DAP
 probes may stay attached. With several XIAOs attached, select one with
-`NRF_UPLOAD_SN=<serial number>` (the probe's USB serial number);
-otherwise OpenOCD takes the first XIAO it finds.
+`NRF_UPLOAD_SN=<serial number>` (the probe's USB serial number, listed by
+`tools/nrf/nrf-serials --usb-id 2886:0066`) or `PORT=<serial port>`, or
+program them all with the `.upload-all` target. `PORT` and `.upload-all`
+require nrfutil and jq. Without them, `.upload` does not check for
+several XIAOs and OpenOCD takes the first one it finds.
 
 ### Serial Console
 
