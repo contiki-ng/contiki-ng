@@ -108,6 +108,8 @@ typedef struct HardFault_stack { /**< HardFault Stack */
  */
 #define CRASH_MAGIC 0xDEADF007UL
 #define HF_CANARY_VALUE 0xFA17FA17UL
+/* The main stack the fault handler needs: about 130 bytes are used. */
+#define FAULT_STACK_MARGIN 256
 
 typedef struct {
   uint32_t magic;
@@ -328,13 +330,15 @@ fault_c_handler(uint32_t *p_stack_address, uint32_t exc_return)
  * CONTROL_NS.SPSEL is set, MSP_NS otherwise. A frame on a process stack
  * or on the normal world's stacks is read only if all of it lies in RAM
  * that can hold it, below the main stack or in the normal world's RAM. A
- * main stack outside its area is reset to the top, and a frame on it is
- * given up (r0 = 0).
+ * main stack outside its area, or too close to its limit for the
+ * handler, is moved to the top. A frame on it is kept if all of it lies
+ * in RAM, so that a stack overflow is reported with its PC; otherwise
+ * it is given up (r0 = 0).
  *
- * Operands: %0 the C handler, %1 the room a frame on PSP takes (with an
- * additional state context in a secure world), and in a secure world %2
- * and %3 the lowest and highest start of a frame in the normal world's
- * RAM.
+ * Operands: %0 the C handler, %1 the room a frame takes (with an
+ * additional state context in a secure world), %2 the stack margin, and
+ * in a secure world %3 and %4 the lowest and highest start of a frame in
+ * the normal world's RAM.
  */
 static void __attribute__((naked))
 fault_entry(void)
@@ -365,8 +369,8 @@ fault_entry(void)
     "fault_NsCheck:                            \n"
     /* The normal world chooses its stack pointer, and a read of other
        memory could fault in the handler or show secure data. */
-    "   ldr   r1, =%c2                         \n"
-    "   ldr   r2, =%c3                         \n"
+    "   ldr   r1, =%c3                         \n"
+    "   ldr   r2, =%c4                         \n"
     "fault_InRam:                              \n"
 #endif
     /* The frame at r0 is given up unless it starts between r1 and r2. */
@@ -378,16 +382,24 @@ fault_entry(void)
     "   movs  r0, #0                           \n"
     "fault_CheckStack:                         \n"
     "   ldr   r1, =__StackTop                  \n"
-    "   ldr   r2, =__StackLimit                \n"
+    "   ldr   r2, =__StackLimit + %c2          \n"
     "   mrs   r3, MSP                          \n"
     "   cmp   r3, r1                           \n"
     "   bhi   fault_MoveSP                     \n"
     "   cmp   r3, r2                           \n"
-    "   bhi   fault_Continue                   \n"
+    "   bhs   fault_Continue                   \n"
     "fault_MoveSP:                             \n"
     "   cmp   r0, r3                           \n"
-    "   it    eq                               \n"
-    "   moveq r0, #0                           \n"
+    "   bne   fault_SetSP                      \n"
+    "   ldr   r2, =__data_start__              \n"
+    "   cmp   r0, r2                           \n"
+    "   blo   fault_NoMainFrame                \n"
+    "   ldr   r2, =__StackTop - %c1            \n"
+    "   cmp   r0, r2                           \n"
+    "   bls   fault_SetSP                      \n"
+    "fault_NoMainFrame:                        \n"
+    "   movs  r0, #0                           \n"
+    "fault_SetSP:                              \n"
     "   mov   SP, r1                           \n"
     "fault_Continue:                           \n"
     "   mov   r1, lr                           \n"
@@ -396,10 +408,12 @@ fault_entry(void)
     : : "X" (fault_c_handler),
 #if TRUSTZONE_SECURE
     "i" (10 * 4 + sizeof(HardFault_stack_t)),
+    "i" (FAULT_STACK_MARGIN),
     "i" (NS_DATA_START),
     "i" (NS_DATA_LIMIT + 1u - sizeof(HardFault_stack_t))
 #else
-    "i" (sizeof(HardFault_stack_t))
+    "i" (sizeof(HardFault_stack_t)),
+    "i" (FAULT_STACK_MARGIN)
 #endif
     );
 }
