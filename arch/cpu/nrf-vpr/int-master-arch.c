@@ -13,14 +13,14 @@
 void
 int_master_enable(void)
 {
-  __asm__ volatile ("csrs mstatus, %0" :: "r"(MSTATUS_MIE_BIT));
+  __asm__ volatile ("csrs mstatus, %0" :: "r"(MSTATUS_MIE_BIT) : "memory");
 }
 
 int_master_status_t
 int_master_read_and_disable(void)
 {
   uint32_t prev;
-  __asm__ volatile ("csrrc %0, mstatus, %1" : "=r"(prev) : "r"(MSTATUS_MIE_BIT));
+  __asm__ volatile ("csrrc %0, mstatus, %1" : "=r"(prev) : "r"(MSTATUS_MIE_BIT) : "memory");
   return prev & MSTATUS_MIE_BIT;
 }
 
