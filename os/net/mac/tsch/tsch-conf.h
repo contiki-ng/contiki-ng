@@ -75,7 +75,9 @@
  * When TSCH_CONF_EB_PERIOD is set to 0, sending EBs is disabled completely; the EB process is not started.
  * Otherwise, if RPL is used, TSCH_CONF_EB_PERIOD used only before joining the RPL network;
  * afterwards, the EB period is set dynamically based on RPL DIO period, updated whenever
- * the DIO period changes, and is upper bounded by TSCH_MAX_EB_PERIOD.
+ * the DIO period changes, and is kept between TSCH_MIN_EB_PERIOD and
+ * TSCH_MAX_EB_PERIOD. A non-zero TSCH_CONF_EB_PERIOD below
+ * TSCH_MIN_EB_PERIOD is raised to it.
  */
 #ifdef TSCH_CONF_EB_PERIOD
 #define TSCH_EB_PERIOD TSCH_CONF_EB_PERIOD
@@ -89,6 +91,18 @@
 #define TSCH_MAX_EB_PERIOD TSCH_CONF_MAX_EB_PERIOD
 #else
 #define TSCH_MAX_EB_PERIOD (16 * CLOCK_SECOND)
+#endif
+
+/*
+ * Min period between two consecutive EBs. A shorter non-zero period,
+ * such as one that follows a short RPL DIO interval, is raised to it.
+ * Must be at least 4 clock ticks, since EBs are jittered by a quarter
+ * of the period.
+ */
+#ifdef TSCH_CONF_MIN_EB_PERIOD
+#define TSCH_MIN_EB_PERIOD TSCH_CONF_MIN_EB_PERIOD
+#else
+#define TSCH_MIN_EB_PERIOD (CLOCK_SECOND / 4)
 #endif
 
 /* Use SFD timestamp for synchronization? By default we merely rely on rtimer and busy wait

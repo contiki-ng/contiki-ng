@@ -114,8 +114,11 @@ tsch_rpl_callback_new_dio_interval(clock_time_t dio_interval)
     if(dag->rank == root_rank) {
       tsch_set_coordinator(1);
     }
-    /* Set EB period */
-    tsch_set_eb_period(dio_interval);
+    /*
+     * Set EB period. An interval under one clock tick is 0 here, which
+     * would stop EBs, so raise it to the minimum EB period.
+     */
+    tsch_set_eb_period(MAX(dio_interval, TSCH_MIN_EB_PERIOD));
     /* Set join priority based on RPL rank */
     tsch_set_join_priority(dag_rank - 1);
   } else {

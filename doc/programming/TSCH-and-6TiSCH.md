@@ -141,8 +141,9 @@ Finally, one can also implement his own scheduler, centralized or distributed, b
 When attempting to associate to a network, nodes scan channels at random until they receive an enhanced beacon (EB).
 The beaconing interval and the channel hopping sequence play a key role in how fast and efficient the association process is.
 To fine-tune, experiment with the following defines:
-* `TSCH_CONF_EB_PERIOD`: The initial (and minimal) EB period in clock ticks. Smaller values will result in more traffic but faster association.
-* `TSCH_CONF_MAX_EB_PERIOD`: The maximum EB period. When running with RPL, the EB period is automatically mapped on the DIO period, but bounded by `TSCH_CONF_MAX_EB_PERIOD`. Here again, smaller values increase beaconing traffic for a faster association.
+* `TSCH_CONF_EB_PERIOD`: The initial EB period in clock ticks. Smaller values will result in more traffic but faster association.
+* `TSCH_CONF_MAX_EB_PERIOD`: The maximum EB period. When running with RPL, the EB period is automatically mapped on the DIO period, but bounded by `TSCH_CONF_MIN_EB_PERIOD` and `TSCH_CONF_MAX_EB_PERIOD`. Here again, smaller values increase beaconing traffic for a faster association.
+* `TSCH_CONF_MIN_EB_PERIOD`: The minimum EB period, by default `CLOCK_SECOND / 4`. A shorter non-zero EB period, whether configured or taken from the DIO period, is raised to it. It must be at least 4 clock ticks.
 * `TSCH_CONF_DEFAULT_HOPPING_SEQUENCE`: The default hopping sequence (optionally, a coordinator could choose advertise a different sequence). Use a sequence with fewer different channels for faster association (but less frequency diversity).
 * `TSCH_CONF_JOIN_HOPPING_SEQUENCE`: Optionally, set a different hopping sequence for scanning. Only use this if you also implement your own mechanism to restrict EBs to a subset of frequencies (e.g. using a slotframe of length 4 with one slot for EBs would result in hopping over only 4 channels).
 
