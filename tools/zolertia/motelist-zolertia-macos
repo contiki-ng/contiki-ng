@@ -7,11 +7,11 @@ usage: motelist [options]
 options:
   -h  display this help
   -c  compact format, not pretty but easier for parsing
+  -b  ignored, only Z1 is supported (for compatibility with the Linux version)
 EOF
 
 my %Opt = (
   compact => 0,
-  dev_prefix => [ "/dev/tty.SLAB" ],
 );
 
 while (@ARGV) {
@@ -19,24 +19,21 @@ while (@ARGV) {
   my $opt = shift @ARGV;
   if( $opt eq "-h" ) { print "$help\n"; exit 0; }
   elsif( $opt eq "-c" ) { $Opt{compact} = 1; }
+  elsif( $opt eq "-b" ) { shift @ARGV; }
   else { print STDERR "$help\nerror, unknown command line option $opt\n"; exit 1; }
 }
 
 print_motelist( scan_dev() );
 
 #
-#  Scan /dev for tty.SLAB*
+#  Scan /dev for Z1 serial ports. The Silicon Labs driver names them
+#  tty.SLAB*, and the driver included in macOS tty.usbserial-<serial number>.
 #
 sub  scan_dev {
   my @devs;
-  foreach (`ls /dev/tty.SLAB* 2>&1`) {
-    my($dev, $serial) = /(\/dev\/tty.SLAB(\S+))/;
-    if ($serial ne "*:") {
-      my $d;
-      $d->{"InfoSerial"} = $serial;
-      $d->{"SerialDevName"} = $dev;
-      push(@devs, $d);
-    }
+  foreach my $dev (glob("/dev/tty.SLAB* /dev/tty.usbserial-Z1*")) {
+    my ($serial) = $dev =~ m{^/dev/tty\.(?:SLAB|usbserial-)(\S+)$} or next;
+    push(@devs, { InfoSerial => $serial, SerialDevName => $dev });
   }
   return @devs;
 }
