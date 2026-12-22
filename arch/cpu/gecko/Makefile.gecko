@@ -15,8 +15,8 @@ ifndef RAIL_FAMILY
     $(error RAIL_FAMILY not defined!)
 endif
 
-DEVICE_FAMILY_LOWER = $(shell echo $(DEVICE_FAMILY) | tr A-Z a-z)
-DEVICE_OPN_UPPER = $(shell echo $(DEVICE_OPN) | tr a-z A-Z)
+DEVICE_FAMILY_LOWER := $(shell echo $(DEVICE_FAMILY) | tr A-Z a-z)
+DEVICE_OPN_UPPER := $(shell echo $(DEVICE_OPN) | tr a-z A-Z)
 
 # OPN Specific
 LDSCRIPT ?= $(CONTIKI_CPU)/$(DEVICE_OPN)/$(DEVICE_FAMILY_LOWER).ld
