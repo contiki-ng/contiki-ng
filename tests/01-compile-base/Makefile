@@ -59,4 +59,13 @@ snmp-server/native \
 snmp-server/z1 \
 hello-world/msp-exp430fr5969 \
 
+# There is no arm64 macOS build of the MSP430 toolchain, so skip the MSP430
+# platforms on macOS when it is not installed.
+ifeq ($(HOST_OS),Darwin)
+ifeq ($(shell which msp430-gcc 2>/dev/null),)
+  MSP430_PLATFORMS = sky z1 msp-exp430fr5969
+  EXAMPLES := $(foreach example,$(EXAMPLES),$(if $(filter $(addprefix %/,$(MSP430_PLATFORMS)),$(firstword $(subst :, ,$(example)))),,$(example)))
+endif
+endif
+
 include ../Makefile.compile-test
