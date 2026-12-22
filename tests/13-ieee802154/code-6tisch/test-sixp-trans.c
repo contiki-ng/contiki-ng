@@ -1236,7 +1236,7 @@ UNIT_TEST(test_next_seqno_increment_on_response_sent)
   linkaddr_t peer_addr;
   sixp_nbr_t *nbr;
   sixp_trans_t *trans;
-  uint32_t body;
+  uint32_t body = 0;
 
   UNIT_TEST_BEGIN();
 

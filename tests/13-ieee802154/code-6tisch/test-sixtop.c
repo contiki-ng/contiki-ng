@@ -181,7 +181,7 @@ UNIT_TEST_REGISTER(test_output,
                    "test sixtop_output()");
 UNIT_TEST(test_output)
 {
-  linkaddr_t peer_addr;
+  linkaddr_t peer_addr = { { 0 } };
   uint8_t *p;
   UNIT_TEST_BEGIN();
 
