@@ -30,79 +30,70 @@ jobs:
         DOCKER_BASE_IMG: contiker/contiki-ng
         HOMEBREW_NO_INSTALL_CLEANUP: 1
         HOMEBREW_NO_ANALYTICS: 1
+        HOMEBREW_NO_AUTO_UPDATE: 1
+        # The tests to run on macOS: those that build or run different native
+        # and Cooja code with Apple clang. Not included:
+        #   * rpl-lite, rpl-classic, documentation, script-base: Linux is
+        #     enough, they add next to no code that the other tests lack.
+        #   * renode-simulation, compile-arm-ports, simulation-base: need
+        #     cross toolchains.
+        #   * tun-rpl-br: the native-border-router tests (07, 09) get 100%
+        #     ping loss on macOS.
+        #   * native-runs: kill_bg in tests/utils.sh is not portable.
+        #   * nat64-standalone, coap-lwm2m: untested on macOS.
+        MACOS_TESTS: compile-base ieee802154 ipv6 ipv6-nbr packet-parsing security-protocols
 
     strategy:
         # Always run all jobs in the matrix, even if one fails
         fail-fast: false
         matrix:
-            os: [ ubuntu-latest, macos-15-intel ]
+            os: [ ubuntu-latest ]
             test: [ documentation, compile-base, compile-arm-ports, rpl-lite, rpl-classic, renode-simulation, simulation-base, ipv6, ieee802154, tun-rpl-br, script-base, native-runs, ipv6-nbr, coap-lwm2m, packet-parsing, nat64-standalone, security-protocols ]
-            exclude:
-              # Renode tests done by Linux (more CI runners available).
-              - os: macos-15-intel
-                test: renode-simulation
-              # Runs on x86, already have intermittent failures there.
-              - os: macos-15-intel
-                test: simulation-base
-              # No arm-none-eabi-gcc installed.
-              - os: macos-15-intel
-                test: compile-arm-ports
-              # The two native-border-router tests (07, 09) get 100% ping
-              # loss on macOS; the other six pass.
-              - os: macos-15-intel
-                test: tun-rpl-br
-              # tests/utils.sh: kill_bg contains ps --ppid (not portable).
-              - os: macos-15-intel
-                test: native-runs
-              # Native execution test; matches the native-runs treatment above
-              # to avoid x86 macOS surprises with the background echo server.
-              - os: macos-15-intel
-                test: nat64-standalone
-              - os: macos-15-intel
-                test: coap-lwm2m
+            include:
+              # Few macOS runners are available, so use a single macOS job.
+              # See MACOS_TESTS for the tests it runs. macos-15 is arm64 too;
+              # macos-26 jobs often got no runner in December 2026.
+              - os: macos-15
+                test: tests
 
     # Default job name is too long to be visible in the "Checks" tab.
-    name: ${{ matrix.test }}/${{ matrix.os == 'macos-15-intel' && 'macos-x64' || matrix.os }}
+    name: ${{ matrix.test }}/${{ startsWith(matrix.os, 'macos') && 'macos-arm64' || matrix.os }}
     # The type of runner that the job will run on
     runs-on: ${{ matrix.os }}
     # Checks-out the contiki-ng $GITHUB_WORKSPACE, so your job can access it
     steps:
 
-    # Checks out the repo with full history
+    # Checks out the repo with full history. The macOS tests only build
+    # native and Cooja targets, so skip the large ARM SDK submodules and their
+    # LFS objects there and fetch the needed submodules below.
     - name: Checkout github repo (+ download lfs dependencies)
       uses: actions/checkout@v7
       with:
           fetch-depth: 2
-          submodules: 'recursive'
+          submodules: ${{ runner.os == 'macOS' && 'false' || 'recursive' }}
           persist-credentials: false
-          lfs: true
+          lfs: ${{ runner.os != 'macOS' }}
     - name: Checkout LFS objects
+      if: runner.os != 'macOS'
       run: git lfs checkout
-
-    # Install sha256 command on macOS so print-dockerhash.sh can work.
-    - name: install macOS software
-      if: matrix.os == 'macos-15-intel'
+    - name: Checkout submodules needed on macOS
+      if: runner.os == 'macOS'
       run: |
-        brew install coreutils doxygen make mosquitto mtr rlwrap
-        python3 -m pip -q install --break-system-packages matplotlib
-        python3 -m pip -q install --break-system-packages -r tools/docker/files/rtd_requirements.txt
-        wget -nv https://github.com/pjonsson/msp430gcc-binary/releases/download/v1.1/mspgcc-4.7.4-macos-x86_64.tar.bz2
-        sudo tar xf mspgcc*.tar.bz2 -C /usr/local --strip-components=1 --no-same-owner
+        git submodule update --init --recursive --depth 1 \
+          tools/cooja os/net/security/mbedtls os/net/security/micro-ecc
+
+    # Install sha256sum and GNU tar on macOS so print-dockerhash.sh can work.
+    - name: install macOS software
+      if: runner.os == 'macOS'
+      timeout-minutes: 10
+      run: |
+        brew install coreutils gnu-tar make
         # Homebrew prefix is different for x86-64 and aarch64.
-        export HOMEBREW_PREFIX=/usr/local
+        export HOMEBREW_PREFIX=$(brew --prefix)
         # Put Homebrew installed make, and tar first in PATH so "make"
         # is version 4.x and "tar" is GNU tar.
         echo "export PATH=$HOMEBREW_PREFIX/opt/make/libexec/gnubin:$HOMEBREW_PREFIX/opt/gnu-tar/libexec/gnubin:$PATH" >> ~/.profile
         echo "export PATH=$HOMEBREW_PREFIX/opt/make/libexec/gnubin:$HOMEBREW_PREFIX/opt/gnu-tar/libexec/gnubin:$PATH" >> ~/.bashrc
-
-    # Valgrind takes a long time to build, so only install when required.
-    - name: install macOS valgrind
-      if: matrix.os == 'macos-15-intel' && matrix.test == 'native-runs'
-      run: |
-        # 3 cores on CI runners, so use make -j6 for homebrew.
-        export HOMEBREW_MAKE_JOBS=6
-        brew tap LouisBrunner/valgrind
-        brew install --HEAD LouisBrunner/valgrind/valgrind
 
     # Construct the correct docker container image tag corresponding to this build
     - name: Figure out correct docker image tag
@@ -208,25 +199,34 @@ jobs:
 
     # Pre-install a Java 25 on macOS to avoid 503 responses in Gradle.
     - name: Setup Java 25
-      if: matrix.os == 'macos-15-intel'
+      if: runner.os == 'macOS'
       uses: actions/setup-java@v6
       with:
         java-version: 25
         distribution: 'zulu'
 
     - name: Execute tests
-      if: matrix.os == 'macos-15-intel'
+      if: runner.os == 'macOS'
       run: |
-        # Silence Doxygen warnings (not compilied with -Duse_libclang=ON).
-        perl -pi -e 's/^CLANG_ASSISTED_PARSING/# CLANG_ASSISTED_PARSING/g;' \
-                 -e 's/^CLANG_ADD_INC_PATHS/# CLANG_ADD_INC_PATHS/g;' \
-                 -e 's/^CLANG_OPTIONS/# CLANG_OPTIONS/g;' \
-                 -e 's/^CLANG_DATABASE_PATH/# CLANG_DATABASE_PATH/g;' tools/doxygen/Doxyfile
         # Cache restores write-time timestamps, update timestamps to be more
         # recent than the files that were just checked out. Ensure the command
         # is successful with empty cache.
         find tools/cooja/build tools/cooja/.gradle -exec touch {} \; 2>/dev/null || true
         source ~/.bashrc
-        make -C tests/??-${{ matrix.test }}
-        # Check outcome of the test
-        ./tests/check-test.sh `pwd`/tests/??-${{ matrix.test }}
+        # Run all tests even if one fails, and list the failed ones.
+        failed=
+        for t in $MACOS_TESTS; do
+          echo "::group::$t"
+          if make -C tests/??-$t && ./tests/check-test.sh `pwd`/tests/??-$t; then
+            result=OK
+          else
+            result=FAIL
+            failed="$failed $t"
+          fi
+          echo "::endgroup::"
+          echo "$t: $result"
+        done
+        if [ -n "$failed" ]; then
+          echo "::error::Failed tests:$failed"
+          exit 1
+        fi
