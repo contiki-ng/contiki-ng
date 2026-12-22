@@ -180,7 +180,7 @@ UNIT_TEST_REGISTER(test_schedule_inconsistency_on_responder,
 UNIT_TEST(test_schedule_inconsistency_on_responder)
 {
   sixp_pkt_code_t cmd;
-  sixp_pkt_metadata_t metadata;
+  sixp_pkt_metadata_t metadata = 0;
   const uint8_t test_seqno = 100;
 
   UNIT_TEST_BEGIN();
@@ -255,7 +255,7 @@ UNIT_TEST(test_mac_callback_on_terminated_trans_on_responder_res)
 {
   sixp_pkt_cmd_t test_cmd;
   const uint8_t test_seqno = 0;
-  sixp_pkt_metadata_t metadata;
+  sixp_pkt_metadata_t metadata = 0;
   sixp_trans_t *trans;
 
   UNIT_TEST_BEGIN();
@@ -391,7 +391,7 @@ UNIT_TEST_REGISTER(test_invalid_6p_version,
                    "test invalid 6P version");
 UNIT_TEST(test_invalid_6p_version)
 {
-  sixp_pkt_metadata_t metadata;
+  sixp_pkt_metadata_t metadata = 0;
   uint8_t *p;
 
   UNIT_TEST_BEGIN();
@@ -423,7 +423,7 @@ UNIT_TEST_REGISTER(test_invalid_6p_type,
                    "test invalid 6P type");
 UNIT_TEST(test_invalid_6p_type)
 {
-  sixp_pkt_metadata_t metadata;
+  sixp_pkt_metadata_t metadata = 0;
   uint8_t *p;
 
   UNIT_TEST_BEGIN();
@@ -455,7 +455,7 @@ UNIT_TEST_REGISTER(test_invalid_6p_cmd,
                    "test invalid 6P cmd");
 UNIT_TEST(test_invalid_6p_cmd)
 {
-  sixp_pkt_metadata_t metadata;
+  sixp_pkt_metadata_t metadata = 0;
   uint8_t *p;
 
   UNIT_TEST_BEGIN();
