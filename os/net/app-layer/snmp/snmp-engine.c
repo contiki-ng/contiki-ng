@@ -221,6 +221,7 @@ snmp_engine(snmp_packet_t *snmp_packet)
 {
   snmp_header_t header;
   snmp_varbind_t varbinds[SNMP_MAX_NR_VALUES];
+  const size_t expected_len = strlen(SNMP_COMMUNITY);
 
   memset(&header, 0, sizeof(header));
   memset(varbinds, 0, sizeof(varbinds));
@@ -229,11 +230,12 @@ snmp_engine(snmp_packet_t *snmp_packet)
     return 0;
   }
 
-  if(header.version != SNMP_VERSION_1) {
-    if(strncmp(header.community.community, SNMP_COMMUNITY, header.community.length)) {
-      LOG_ERR("Request with invalid community\n");
-      return 0;
-    }
+  if(header.community.length != expected_len ||
+     (expected_len > 0 &&
+      memcmp(header.community.community,
+             SNMP_COMMUNITY, expected_len) != 0)) {
+    LOG_ERR("Request with invalid community\n");
+    return 0;
   }
 
   /*
