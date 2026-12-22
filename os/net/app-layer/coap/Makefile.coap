@@ -4,6 +4,9 @@ ifeq ($(MAKE_WITH_DTLS),1)
 
  # Use Mbed TLS library as default
   MBEDTLS_PATH := os/net/security/mbedtls
+  # Without MBEDTLS_HAVE_TIME_DATE, x509_crt.c passes on a timestamp that is
+  # neither set nor used, which recent Clang versions warn about.
+  $(OBJECTDIR)/x509_crt.o: CFLAGS += -Wno-uninitialized
 
   CFLAGS += -DMBEDTLS_CONFIG_FILE=\"os/net/app-layer/coap/mbedtls-support/mbedtls-config.h\"
 
