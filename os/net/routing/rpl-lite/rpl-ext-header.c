@@ -691,6 +691,11 @@ rpl_ext_header_remove(void)
       /* Update loop variables */
       protocol = *prev_proto_ptr;
     } else {
+      /*
+       * The header is kept, so its next header field is the one to
+       * update if the header after it is removed.
+       */
+      prev_proto_ptr = &ext_ptr->next;
       /* move to the ext hdr */
       next_header = uipbuf_get_next_header(next_header,
                                            uip_len - (next_header - uip_buf),
@@ -700,7 +705,6 @@ rpl_ext_header_remove(void)
         break;
       }
       ext_ptr = (struct uip_ext_hdr *)next_header;
-      prev_proto_ptr = &ext_ptr->next;
     }
   }
 

@@ -190,6 +190,42 @@ UNIT_TEST(test_srh_after_hbh)
   UNIT_TEST_END();
 }
 /*---------------------------------------------------------------------------*/
+UNIT_TEST_REGISTER(test_remove_srh_after_hbh,
+                   "removing an SRH after a kept Hop-by-Hop header");
+UNIT_TEST(test_remove_srh_after_hbh)
+{
+  /*
+   * A Hop-by-Hop header with a PadN option, which is not RPL's, and a
+   * Routing header after it.
+   */
+  static const uint8_t ext[16] = {
+    UIP_PROTO_ROUTING, 0, UIP_EXT_HDR_OPT_PADN, 4, 0, 0, 0, 0,
+    UIP_PROTO_NONE, 0, 3 /* SRH */, 0, 0, 0, 0, 0
+  };
+  struct uip_ext_hdr *hbh;
+
+  UNIT_TEST_BEGIN();
+
+  build_packet(&b, 0, sizeof(ext) + 32);
+  UIP_IP_BUF->proto = UIP_PROTO_HBHO;
+  memcpy(UIP_IP_PAYLOAD(0), ext, sizeof(ext));
+  uip_ext_len = sizeof(ext);
+  memcpy(original, uip_buf, uip_len);
+
+  UNIT_TEST_ASSERT(NETSTACK_ROUTING.ext_header_remove());
+
+  /* The Hop-by-Hop header stays, and now leads to the payload. */
+  hbh = (struct uip_ext_hdr *)UIP_IP_PAYLOAD(0);
+  UNIT_TEST_ASSERT(UIP_IP_BUF->proto == UIP_PROTO_HBHO);
+  UNIT_TEST_ASSERT(hbh->next == UIP_PROTO_NONE);
+  UNIT_TEST_ASSERT(uip_len == original_len - 8);
+  UNIT_TEST_ASSERT(uip_ext_len == 8);
+  UNIT_TEST_ASSERT(memcmp(UIP_IP_PAYLOAD(8),
+                          &original[UIP_IPH_LEN + sizeof(ext)], 32) == 0);
+
+  UNIT_TEST_END();
+}
+/*---------------------------------------------------------------------------*/
 UNIT_TEST_REGISTER(test_srh_buffer_full,
                    "an SRH that does not fit in the buffer is not inserted");
 UNIT_TEST(test_srh_buffer_full)
@@ -343,9 +379,11 @@ PROCESS_THREAD(run_tests, ev, data)
 
   UNIT_TEST_RUN(test_srh_with_ext_headers);
   UNIT_TEST_RUN(test_srh_after_hbh);
+  UNIT_TEST_RUN(test_remove_srh_after_hbh);
   UNIT_TEST_RUN(test_srh_buffer_full);
   if(!UNIT_TEST_PASSED(test_srh_with_ext_headers)
      || !UNIT_TEST_PASSED(test_srh_after_hbh)
+     || !UNIT_TEST_PASSED(test_remove_srh_after_hbh)
      || !UNIT_TEST_PASSED(test_srh_buffer_full)) {
     printf("=check-me= FAILED\n");
   }
