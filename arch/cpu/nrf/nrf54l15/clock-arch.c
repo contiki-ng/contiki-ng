@@ -25,6 +25,7 @@
  */
 #include "nrfx_grtc.h"
 #include "sys/etimer.h"
+#include "sys/int-master.h"
 
 #include <stdint.h>
 #include <stdbool.h>
@@ -37,8 +38,14 @@
 #error CLOCK_CONF_SIZE must be 4 (32 bit)
 #endif
 
+/* tick_index() needs it, and faster ticks would come closer than
+   GRTC_TICK_MIN_LEAD_US. */
+#if CLOCK_SECOND > 4096
+#error CLOCK_CONF_SECOND must be at most 4096
+#endif
+
 static volatile clock_time_t ticks;
-static uint32_t tick_interval_us;
+static uint64_t tick_base;
 static nrfx_grtc_channel_t tick_channel;
 static bool is_initialized;
 static volatile nrfx_err_t last_schedule_err;
@@ -50,11 +57,47 @@ static volatile uint64_t last_tick_syscounter;
 static volatile uint32_t recover_count;
 
 static void schedule_next_tick(void);
+uint64_t clock_arch_get_syscounter(void);
+/*---------------------------------------------------------------------------*/
+/*
+ * Tick n falls at SYSCOUNTER ceil(n * 1000000 / CLOCK_SECOND), so
+ * interrupt latency does not accumulate. The tick count comes from the
+ * SYSCOUNTER too: a skipped boundary or a late interrupt delays a tick
+ * but never loses one.
+ */
+#define GRTC_TICK_MIN_LEAD_US 32U
+
+/* Tick boundaries at or before SYSCOUNTER t. With 52 counter bits the
+   product fits for a CLOCK_SECOND up to 4096. */
+static inline uint64_t
+tick_index(uint64_t t)
+{
+  return t * CLOCK_SECOND / GRTC_TICK_FREQUENCY_HZ;
+}
+/*---------------------------------------------------------------------------*/
+/* The SYSCOUNTER value of tick boundary n, rounded up. */
+static inline uint64_t
+tick_boundary(uint64_t n)
+{
+  return (n * GRTC_TICK_FREQUENCY_HZ + CLOCK_SECOND - 1) / CLOCK_SECOND;
+}
+/*---------------------------------------------------------------------------*/
+static uint64_t
+next_tick_deadline(uint64_t now)
+{
+  uint64_t n = tick_index(now) + 1;
+  uint64_t deadline = tick_boundary(n);
+
+  if(deadline < now + GRTC_TICK_MIN_LEAD_US) {
+    deadline = tick_boundary(n + 1);
+  }
+  return deadline;
+}
 /*---------------------------------------------------------------------------*/
 static void
 clock_update(void)
 {
-  ticks++;
+  ticks = (clock_time_t)(tick_index(clock_arch_get_syscounter()) - tick_base);
   if(etimer_pending() && !CLOCK_LT(ticks, etimer_next_expiration_time())) {
     etimer_request_poll();
   }
@@ -73,10 +116,9 @@ grtc_tick_handler(int32_t id, uint64_t cc_value, void *context)
 }
 static void wait_for_lfclk_ready(void);
 static void wait_for_syscounter_ready(void);
-uint64_t clock_arch_get_syscounter(void);
 /*---------------------------------------------------------------------------*/
 static void
-schedule_next_tick(void)
+arm_tick(uint64_t deadline)
 {
   /* Use absolute scheduling rather than relative. The relative form
    * (nrfx_grtc_syscounter_cc_relative_set) writes CCADD, which on
@@ -94,14 +136,12 @@ schedule_next_tick(void)
    * below the channel stays disabled and no tick ever fires. Do not
    * remove it.
    */
-  uint64_t deadline = clock_arch_get_syscounter() + tick_interval_us;
   nrfx_err_t err = nrfx_grtc_syscounter_cc_absolute_set(&tick_channel,
                                                        deadline,
                                                        true);
   last_schedule_err = err;
   if(err == NRFX_ERROR_INTERNAL) {
     wait_for_syscounter_ready();
-    deadline = clock_arch_get_syscounter() + tick_interval_us;
     err = nrfx_grtc_syscounter_cc_absolute_set(&tick_channel,
                                                deadline,
                                                true);
@@ -120,6 +160,23 @@ schedule_next_tick(void)
    * this PR removes it. */
   NRF_GRTC->CC[tick_channel_id].CCEN =
     (GRTC_CC_CCEN_ACTIVE_Enable << GRTC_CC_CCEN_ACTIVE_Pos);
+}
+/*---------------------------------------------------------------------------*/
+static void
+schedule_next_tick(void)
+{
+  uint64_t deadline;
+
+  /* Preemption may leave the compare in the past. Rather than rely on
+     it firing, count the ticks that have passed and schedule the next. */
+  for(;;) {
+    deadline = next_tick_deadline(clock_arch_get_syscounter());
+    arm_tick(deadline);
+    if(clock_arch_get_syscounter() < deadline) {
+      break;
+    }
+    clock_update();
+  }
 }
 /*---------------------------------------------------------------------------*/
 static void
@@ -145,12 +202,6 @@ clock_init(void)
   ticks = 0;
   grtc_irq_count = 0;
   schedule_failure_count = 0;
-  tick_interval_us = (uint32_t)(((uint64_t)GRTC_TICK_FREQUENCY_HZ +
-                                 (CLOCK_SECOND / 2)) / CLOCK_SECOND);
-  if(tick_interval_us == 0) {
-    tick_interval_us = 1;
-  }
-
   lfclk_init();
 
   init_error_code = NRFX_ERROR_INTERNAL;
@@ -193,6 +244,7 @@ clock_init(void)
   tick_channel.p_context = NULL;
   tick_channel_id = channel;
 
+  tick_base = tick_index(clock_arch_get_syscounter());
   schedule_next_tick();
 
   is_initialized = true;
@@ -256,12 +308,6 @@ clock_arch_get_tick_channel(void)
   return tick_channel_id;
 }
 /*---------------------------------------------------------------------------*/
-uint32_t
-clock_arch_get_tick_interval_us(void)
-{
-  return tick_interval_us;
-}
-/*---------------------------------------------------------------------------*/
 uint64_t
 clock_arch_get_syscounter(void)
 {
@@ -323,8 +369,12 @@ clock_arch_check_and_recover(void)
     recover_count++;
     idle_count = 0;
 
-    /* Try to force-reschedule */
+    /* Try to force-reschedule. The tick interrupt must not run between
+       reading the counter and writing the compare, or the write would
+       replace its newer deadline with an older one. */
+    int_master_status_t status = int_master_read_and_disable();
     schedule_next_tick();
+    int_master_status_set(status);
   }
 }
 /*---------------------------------------------------------------------------*/
