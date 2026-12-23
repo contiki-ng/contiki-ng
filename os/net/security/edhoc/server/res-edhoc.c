@@ -62,6 +62,24 @@ RESOURCE(res_edhoc, "title=\"EDHOC resource\"", NULL,
          res_edhoc_post_handler, NULL, NULL);
 
 /*---------------------------------------------------------------------------*/
+/*
+ * Reject a request through the CoAP engine's error path. An error code set
+ * only on the response would be replaced by the engine's Block2 handling
+ * when the request carries a Block2 option, because the response has no
+ * payload.
+ */
+static void
+reject_request(coap_status_t code, const char *reason)
+{
+  coap_status_code = code;
+#if COAP_MESSAGE_ON_ERROR
+  coap_error_message = reason;
+#else
+  (void)reason;
+#endif
+}
+
+/*---------------------------------------------------------------------------*/
 /* Example allows only one request on time. There are no checks for multiple access !!! */
 static void
 res_edhoc_post_handler(coap_message_t *request,
@@ -70,7 +88,10 @@ res_edhoc_post_handler(coap_message_t *request,
                        uint16_t preferred_size,
                        int32_t *offset)
 {
-  int block_size = 300; /* FIXME: Make configurable */
+  if(edhoc_ctx == NULL) {
+    reject_request(SERVICE_UNAVAILABLE_5_03, "NoEdhocContext");
+    return;
+  }
 
   if(*offset == 0) {
     if(coap_block1_handler(request, response, msg_rx, &msg_rx_len,
@@ -83,27 +104,52 @@ res_edhoc_post_handler(coap_message_t *request,
       LOG_DBG("RX msg (%d)\n", (int)msg_rx_len);
       LOG_DBG_BYTES(msg_rx, msg_rx_len);
       LOG_DBG_("\n");
+      /*
+       * The reply, if any, is set as the response payload here. A rejected
+       * request gets an empty payload, which must not be replaced by the
+       * stored reply of another peer.
+       */
       edhoc_server_process(request, response, &servidor, msg_rx, msg_rx_len);
     }
-    response->payload = (uint8_t *)edhoc_ctx->buffers.msg_tx;
-    response->payload_len = edhoc_ctx->buffers.tx_sz;
     coap_set_header_block1(response, request->block1_num, 0,
                            request->block1_size);
 
-    if(response->payload_len > block_size) {
-      coap_set_option(response, COAP_OPTION_BLOCK2);
-      coap_set_header_block2(response, 0, 1, block_size);
+    /*
+     * If the reply does not fit in one block, a non-zero offset makes the
+     * CoAP engine send its first block with a Block2 option.
+     */
+    if(response->payload_len > preferred_size) {
+      *offset = preferred_size;
     }
   } else {
-    coap_set_status_code(response, CHANGED_2_04);
-    memcpy(buffer, edhoc_ctx->buffers.msg_tx + *offset, block_size);
-    if(edhoc_ctx->buffers.tx_sz - *offset < preferred_size) {
-      preferred_size = edhoc_ctx->buffers.tx_sz - *offset;
-      *offset = -1;
-    } else {
-      *offset += preferred_size;
+    /*
+     * A request for a later block of the reply. Only the peer of the
+     * ongoing handshake may read the stored reply.
+     */
+    if(edhoc_ctx->buffers.tx_sz == 0 ||
+       !uip_ipaddr_cmp(&request->src_ep->ipaddr, &servidor.con_ipaddr)) {
+      LOG_WARN("Block2 request without a reply for this peer\n");
+      reject_request(BAD_REQUEST_4_00, "NoReplyForPeer");
+      return;
     }
-    coap_set_payload(response, buffer, preferred_size);
+
+    /*
+     * A client whose request was sent in blocks keeps the last Block1
+     * option in its requests for later reply blocks. The option is echoed,
+     * or the CoAP engine rejects the request as Block1 unaware.
+     */
+    if(coap_is_option(request, COAP_OPTION_BLOCK1)) {
+      coap_set_header_block1(response, request->block1_num, 0,
+                             request->block1_size);
+    }
+
+    /*
+     * The offset is left unchanged, so the CoAP engine takes the block
+     * from the stored reply and rejects an offset beyond its end.
+     */
+    coap_set_status_code(response, CHANGED_2_04);
+    response->payload = (uint8_t *)edhoc_ctx->buffers.msg_tx;
+    response->payload_len = edhoc_ctx->buffers.tx_sz;
   }
 }
 /*---------------------------------------------------------------------------*/

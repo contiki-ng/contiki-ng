@@ -7,8 +7,13 @@
 
 #define EDHOC_CONF_CID 0x37  /* RFC 9529 C_I (initiator CID) = -24 in CBOR */
 
-// Large size to avoid block-wise
+/*
+ * Large enough that no EDHOC message is sent in blocks. A test of
+ * block-wise transfer sets a smaller size through DEFINES.
+ */
+#ifndef COAP_MAX_CHUNK_SIZE
 #define COAP_MAX_CHUNK_SIZE 300
+#endif
 
 #define EDHOC_AUTH_KID 0x2b
 
