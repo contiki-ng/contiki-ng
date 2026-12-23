@@ -281,6 +281,34 @@ UNIT_TEST(test_srh_too_many_hops)
 }
 #endif /* UIP_BUFSIZE >= UIP_IPH_LEN + 520 + 64 */
 /*---------------------------------------------------------------------------*/
+UNIT_TEST_REGISTER(test_srh_to_root,
+                   "no SRH is inserted in a packet to the root");
+UNIT_TEST(test_srh_to_root)
+{
+  uip_ipaddr_t c, d;
+
+  UNIT_TEST_BEGIN();
+
+  /*
+   * Give the root a parent c in a loop of c and d, as a sequence of
+   * DAOs can, so that a walk up from the root never ends. Neither c nor
+   * d is reachable, so the loop check of uip_sr_update_node() does not
+   * apply to them.
+   */
+  uip_ip6addr(&c, 0xfd00, 0, 0, 0, 0, 0, 0, 0x300);
+  uip_ip6addr(&d, 0xfd00, 0, 0, 0, 0, 0, 0, 0x400);
+  UNIT_TEST_ASSERT(add_node(&d, &c));
+  UNIT_TEST_ASSERT(add_node(&c, &d));
+  UNIT_TEST_ASSERT(add_node(&root_addr, &c));
+
+  build_packet(&root_addr, 0, 32);
+  UNIT_TEST_ASSERT(NETSTACK_ROUTING.ext_header_update());
+  UNIT_TEST_ASSERT(uip_len == original_len);
+  UNIT_TEST_ASSERT(memcmp(uip_buf, original, original_len) == 0);
+
+  UNIT_TEST_END();
+}
+/*---------------------------------------------------------------------------*/
 PROCESS_THREAD(run_tests, ev, data)
 {
   uip_ipaddr_t prefix;
@@ -335,6 +363,12 @@ PROCESS_THREAD(run_tests, ev, data)
     printf("=check-me= FAILED\n");
   }
 #endif /* UIP_BUFSIZE >= UIP_IPH_LEN + 520 + 64 */
+
+  /* Last, since it leaves the root with a parent. */
+  UNIT_TEST_RUN(test_srh_to_root);
+  if(!UNIT_TEST_PASSED(test_srh_to_root)) {
+    printf("=check-me= FAILED\n");
+  }
 
   printf("=check-me= DONE\n");
 

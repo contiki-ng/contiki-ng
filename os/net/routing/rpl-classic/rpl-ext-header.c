@@ -518,6 +518,17 @@ insert_srh_header(void)
     return 0;
   }
 
+  /*
+   * A packet to the root needs no source route. The reachability check
+   * below passes at once for the root, so the walk up from its parent
+   * would not be bounded, and a DAO can give the root a parent that
+   * never leads back to it.
+   */
+  if(dest_node == root_node) {
+    LOG_INFO("SRH destination is the root, skip SRH insertion\n");
+    return 1;
+  }
+
   if(!uip_sr_is_addr_reachable(dag, &UIP_IP_BUF->destipaddr)) {
     LOG_ERR("SRH no path found to destination\n");
     return 0;
