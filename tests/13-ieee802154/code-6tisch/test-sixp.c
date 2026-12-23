@@ -383,7 +383,7 @@ UNIT_TEST(test_output_response_2)
 {
   sixp_pkt_t pkt;
   sixp_trans_t *trans;
-  uint32_t body;
+  uint32_t body = 0;
 
   UNIT_TEST_BEGIN();
   test_setup();
@@ -411,7 +411,7 @@ UNIT_TEST(test_output_response_3)
 {
   sixp_pkt_t pkt;
   sixp_trans_t *trans;
-  uint32_t body;
+  uint32_t body = 0;
 
   UNIT_TEST_BEGIN();
   test_setup();
@@ -441,7 +441,7 @@ UNIT_TEST(test_output_response_4)
 {
   sixp_pkt_t pkt;
   sixp_trans_t *trans;
-  uint32_t body;
+  uint32_t body = 0;
 
   UNIT_TEST_BEGIN();
   test_setup();
@@ -492,7 +492,7 @@ UNIT_TEST(test_output_confirmation_2)
 {
   sixp_pkt_t pkt;
   sixp_trans_t *trans;
-  uint32_t body;
+  uint32_t body = 0;
 
   UNIT_TEST_BEGIN();
   test_setup();
@@ -520,7 +520,7 @@ UNIT_TEST(test_output_confirmation_3)
 {
   sixp_pkt_t pkt;
   sixp_trans_t *trans;
-  uint32_t body;
+  uint32_t body = 0;
 
   UNIT_TEST_BEGIN();
   test_setup();
@@ -554,7 +554,7 @@ UNIT_TEST(test_output_confirmation_4)
 {
   sixp_pkt_t pkt;
   sixp_trans_t *trans;
-  uint32_t body;
+  uint32_t body = 0;
 
   UNIT_TEST_BEGIN();
   test_setup();
@@ -634,7 +634,7 @@ UNIT_TEST(test_next_seqno_reset_by_clear_request_2)
 {
   linkaddr_t peer_addr;
   sixp_nbr_t *nbr;
-  sixp_pkt_metadata_t metadata;
+  sixp_pkt_metadata_t metadata = 0;
 
   UNIT_TEST_BEGIN();
 
@@ -667,7 +667,7 @@ UNIT_TEST_REGISTER(test_detect_seqno_error_1,
 UNIT_TEST(test_detect_seqno_error_1)
 {
   linkaddr_t peer_addr;
-  uint32_t body;
+  uint32_t body = 0;
   uint8_t *p;
 
   UNIT_TEST_BEGIN();
@@ -706,7 +706,7 @@ UNIT_TEST(test_detect_seqno_error_2)
   sixp_nbr_t *nbr;
   sixp_trans_t *trans;
   linkaddr_t peer_addr;
-  uint32_t body;
+  uint32_t body = 0;
   uint8_t *p;
 
   UNIT_TEST_BEGIN();
@@ -901,7 +901,7 @@ UNIT_TEST_REGISTER(test_next_seqno_on_responder_after_initial_success_trans_1,
 UNIT_TEST(test_next_seqno_on_responder_after_initial_success_trans_1)
 {
   const uint8_t seqno_of_initial_trans = 0;
-  const uint8_t request_body[3];
+  const uint8_t request_body[3] = { 0 };
   const uint16_t num_cells = 0;
   const sixp_pkt_rc_t return_code = SIXP_PKT_RC_SUCCESS;
 
@@ -970,7 +970,7 @@ UNIT_TEST_REGISTER(test_next_seqno_on_responder_after_initial_err_trans_1,
 UNIT_TEST(test_next_seqno_on_responder_after_initial_err_trans_1)
 {
   const uint8_t seqno_of_initial_trans = 0;
-  const uint8_t request_body[3];
+  const uint8_t request_body[3] = { 0 };
   const uint16_t num_cells = 0;
   const sixp_pkt_rc_t return_code = SIXP_PKT_RC_ERR;
 
@@ -1040,7 +1040,7 @@ UNIT_TEST(test_next_seqno_on_responder_after_initial_err_sfid_trans_1)
 {
   const uint8_t sfid = TEST_SF_SFID + 1;  /* invalid SFID */
   const uint8_t seqno_of_initial_trans = 0;
-  const uint8_t request_body[3];
+  const uint8_t request_body[3] = { 0 };
 
   UNIT_TEST_BEGIN();
 
@@ -1100,7 +1100,7 @@ UNIT_TEST(test_next_seqno_on_responder_after_initial_seqnum0_trans_1)
 {
   const uint8_t seqno_in_existing_nbr = 1;
   const uint8_t seqno_of_initial_trans = 0;
-  const uint8_t request_body[3];
+  const uint8_t request_body[3] = { 0 };
   sixp_nbr_t *nbr;
 
   UNIT_TEST_BEGIN();
@@ -1178,7 +1178,7 @@ UNIT_TEST_REGISTER(test_next_seqno_on_responder_after_initial_seqnum1_trans_1,
 UNIT_TEST(test_next_seqno_on_responder_after_initial_seqnum1_trans_1)
 {
   const uint8_t seqno_of_initial_trans = 1;
-  const uint8_t request_body[3];
+  const uint8_t request_body[3] = { 0 };
 
   UNIT_TEST_BEGIN();
 

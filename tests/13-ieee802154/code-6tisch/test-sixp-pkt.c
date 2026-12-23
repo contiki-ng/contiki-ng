@@ -3720,7 +3720,7 @@ UNIT_TEST(test_create_too_long_body)
    * - SeqNum (8-bit)  : 0x6a
    * - Other Field     : (4-octet payload)
    */
-  const uint8_t test_body[PACKETBUF_SIZE + 1];
+  const uint8_t test_body[PACKETBUF_SIZE + 1] = { 0 };
 
   UNIT_TEST_BEGIN();
 
