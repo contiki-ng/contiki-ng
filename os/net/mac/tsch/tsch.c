@@ -452,6 +452,7 @@ eb_input(struct input_packet *current_input)
         /* We disagree with our time source's ASN -- leave the network */
         LOG_WARN("! ASN drifted by %"PRId32", leaving the network\n", asn_diff);
         tsch_disassociate();
+        return;
       }
 
       if(eb_ies.ie_join_priority >= TSCH_MAX_JOIN_PRIORITY) {
@@ -459,6 +460,7 @@ eb_input(struct input_packet *current_input)
         LOG_WARN("! EB JP too high %u, leaving the network\n",
                eb_ies.ie_join_priority);
         tsch_disassociate();
+        return;
       } else {
 #if TSCH_AUTOSELECT_TIME_SOURCE
         /* Update join priority */
@@ -661,13 +663,35 @@ tsch_associate(const struct input_packet *input_eb, rtimer_clock_t timestamp)
   }
 
   /* TSCH timeslot timing */
-  for(i = 0; i < tsch_ts_elements_count; i++) {
-    if(ies.ie_tsch_timeslot_id == 0) {
+  if(ies.ie_tsch_timeslot_id == 0) {
+    for(i = 0; i < tsch_ts_elements_count; i++) {
       tsch_timing_us[i] = tsch_default_timing_us[i];
-    } else {
-      tsch_timing_us[i] = ies.ie_tsch_timeslot[i];
+      tsch_timing[i] = US_TO_RTIMERTICKS(tsch_timing_us[i]);
     }
-    tsch_timing[i] = US_TO_RTIMERTICKS(tsch_timing_us[i]);
+  } else {
+    /*
+     * A nonzero template ID names a template that the EB has to carry as
+     * well, as there is no table of predefined templates to resolve the ID
+     * against. The one-octet form of the IE leaves every value at zero, so
+     * validating the template also rejects an ID that arrives without one.
+     * Convert in 64 bits: the platforms' US_TO_RTIMERTICKS() multiply in
+     * 32-bit signed arithmetic, which overflows for long advertised values.
+     */
+    tsch_timeslot_timing_ticks timing;
+
+    for(i = 0; i < tsch_ts_elements_count; i++) {
+      timing[i] = (rtimer_clock_t)(((uint64_t)ies.ie_tsch_timeslot[i]
+                                    * RTIMER_SECOND + 500000) / 1000000);
+    }
+    if(!tsch_slot_operation_timing_is_valid(timing, input_eb->len)) {
+      LOG_ERR("! parse_eb: invalid timeslot template %u\n",
+              ies.ie_tsch_timeslot_id);
+      return 0;
+    }
+    for(i = 0; i < tsch_ts_elements_count; i++) {
+      tsch_timing_us[i] = ies.ie_tsch_timeslot[i];
+      tsch_timing[i] = timing[i];
+    }
   }
 
   /* TSCH hopping sequence */
@@ -714,24 +738,69 @@ tsch_associate(const struct input_packet *input_eb, rtimer_clock_t timestamp)
     LOG_INFO("parse_eb: no schedule\n");
 #endif
   } else {
-    /* First, empty current schedule */
-    tsch_schedule_remove_all_slotframes();
     /* We support only 0 or 1 slotframe in this IE */
     int num_links = ies.ie_tsch_slotframe_and_link.num_links;
-    if(num_links <= FRAME802154E_IE_MAX_LINKS) {
-      int i;
-      struct tsch_slotframe *sf = tsch_schedule_add_slotframe(
-          ies.ie_tsch_slotframe_and_link.slotframe_handle,
-          ies.ie_tsch_slotframe_and_link.slotframe_size);
-      for(i = 0; i < num_links; i++) {
-        tsch_schedule_add_link(sf,
-            ies.ie_tsch_slotframe_and_link.links[i].link_options,
-            LINK_TYPE_ADVERTISING, &tsch_broadcast_address,
-            ies.ie_tsch_slotframe_and_link.links[i].timeslot,
-            ies.ie_tsch_slotframe_and_link.links[i].channel_offset, 1);
-      }
-    } else {
+    uint16_t slotframe_size = ies.ie_tsch_slotframe_and_link.slotframe_size;
+    struct tsch_slotframe *sf;
+
+    /*
+     * Establish that the advertised schedule is installable before the
+     * current one is removed, so that an EB we cannot honour leaves the node
+     * with the schedule it already had rather than with no usable cell.
+     */
+    if(num_links > FRAME802154E_IE_MAX_LINKS
+       || num_links > TSCH_SCHEDULE_MAX_LINKS) {
       LOG_ERR("! parse_eb: too many links in schedule (%u)\n", num_links);
+      return 0;
+    }
+    if(slotframe_size == 0 || num_links == 0) {
+      LOG_ERR("! parse_eb: advertised slotframe has no cells\n");
+      return 0;
+    }
+    for(i = 0; i < num_links; i++) {
+      uint16_t timeslot = ies.ie_tsch_slotframe_and_link.links[i].timeslot;
+      int j;
+
+      if(timeslot >= slotframe_size) {
+        LOG_ERR("! parse_eb: link timeslot %u outside slotframe of size %u\n",
+                timeslot, slotframe_size);
+        return 0;
+      }
+      /* One link per timeslot: a repeat would silently replace the earlier */
+      for(j = 0; j < i; j++) {
+        if(ies.ie_tsch_slotframe_and_link.links[j].timeslot == timeslot) {
+          LOG_ERR("! parse_eb: two links at timeslot %u\n", timeslot);
+          return 0;
+        }
+      }
+    }
+
+    /* Replace the current schedule with the advertised one */
+    tsch_schedule_remove_all_slotframes();
+    sf = tsch_schedule_add_slotframe(
+        ies.ie_tsch_slotframe_and_link.slotframe_handle, slotframe_size);
+    for(i = 0; sf != NULL && i < num_links; i++) {
+      if(tsch_schedule_add_link(sf,
+             ies.ie_tsch_slotframe_and_link.links[i].link_options,
+             LINK_TYPE_ADVERTISING, &tsch_broadcast_address,
+             ies.ie_tsch_slotframe_and_link.links[i].timeslot,
+             ies.ie_tsch_slotframe_and_link.links[i].channel_offset,
+             1) == NULL) {
+        sf = NULL;
+      }
+    }
+    if(sf == NULL) {
+      /*
+       * The schedule could not be installed although it was validated, so
+       * the slotframe or link memory ran out, or the schedule was locked.
+       * The previous schedule is already gone at this point, so fall back to
+       * one the node can communicate on instead of a partial one.
+       */
+      LOG_ERR("! parse_eb: failed to install the advertised schedule\n");
+      tsch_schedule_remove_all_slotframes();
+#if TSCH_SCHEDULE_WITH_6TISCH_MINIMAL
+      tsch_schedule_create_minimal();
+#endif
       return 0;
     }
   }

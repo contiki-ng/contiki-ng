@@ -93,6 +93,19 @@ void tsch_slot_operation_sync(rtimer_clock_t next_slot_start,
  * Start actual slot operation
  */
 void tsch_slot_operation_start(void);
+/**
+ * Check that a timeslot template can drive the slot operation
+ *
+ * The template is checked in rtimer ticks, as the slot operation uses it,
+ * so that values which round down to zero ticks or wrap around when the
+ * radio delays are subtracted from them are rejected.
+ *
+ * \param timing the template, in rtimer ticks
+ * \param frame_len the length of the frame that advertised the template
+ * \return 1 if the template is usable, 0 otherwise
+ */
+int tsch_slot_operation_timing_is_valid(const rtimer_clock_t *timing,
+                                        uint16_t frame_len);
 
 #endif /* TSCH_SLOT_OPERATION_H_ */
 /** @} */
