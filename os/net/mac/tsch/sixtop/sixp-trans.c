@@ -94,6 +94,14 @@ handle_trans_timeout(void *ptr)
                        (const linkaddr_t *)&trans->peer_addr);
   }
 
+  if(trans->state == SIXP_TRANS_STATE_REQUEST_SENDING ||
+     trans->state == SIXP_TRANS_STATE_RESPONSE_SENDING ||
+     trans->state == SIXP_TRANS_STATE_CONFIRMATION_SENDING) {
+    /* the MAC still holds trans; sixp_trans_free() defers the free */
+    sixp_trans_free(trans);
+    return;
+  }
+
   (void)sixp_trans_transit_state(trans, SIXP_TRANS_STATE_TERMINATING);
 }
 /*---------------------------------------------------------------------------*/
