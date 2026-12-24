@@ -264,6 +264,9 @@ dio_input(void)
     }
 
     switch(subopt_type) {
+      case RPL_OPTION_PAD1:
+      case RPL_OPTION_PADN:
+        break;
       case RPL_OPTION_DAG_METRIC_CONTAINER:
         if(len < 6) {
           LOG_WARN("dio_input: invalid DAG MC, len %u, discard\n", len);
