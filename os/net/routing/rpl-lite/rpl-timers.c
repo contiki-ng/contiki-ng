@@ -165,10 +165,24 @@ new_dio_interval(void)
 #endif /* RPL_CALLBACK_NEW_DIO_INTERVAL */
 }
 /*---------------------------------------------------------------------------*/
+/*
+ * True when we have lost our last parent and have not yet advertised our
+ * infinite rank. The DIO timer must then send one more DIO, to poison our
+ * sub-DODAG, even though we are no longer ready to advertise.
+ */
+static int
+poison_pending(void)
+{
+  return curr_instance.used
+    && curr_instance.dag.state == DAG_INITIALIZED
+    && curr_instance.dag.rank == RPL_INFINITE_RANK
+    && curr_instance.dag.last_advertised_rank != RPL_INFINITE_RANK;
+}
+/*---------------------------------------------------------------------------*/
 void
 rpl_timers_dio_reset(const char *str)
 {
-  if(rpl_dag_ready_to_advertise() &&
+  if((rpl_dag_ready_to_advertise() || poison_pending()) &&
      (curr_instance.dag.dio_intcurrent == 0 ||
       curr_instance.dag.dio_intcurrent > curr_instance.dio_intmin)) {
     /*
@@ -187,7 +201,10 @@ rpl_timers_dio_reset(const char *str)
 static void
 handle_dio_timer(void *ptr)
 {
-  if(!rpl_dag_ready_to_advertise()) {
+  if(!rpl_dag_ready_to_advertise() && !poison_pending()) {
+    /* The timer stops here. Mark it stopped, so that the next
+       rpl_timers_dio_reset() starts it again even from Imin. */
+    curr_instance.dag.dio_intcurrent = 0;
     return; /* We will be scheduled again later */
   }
 
