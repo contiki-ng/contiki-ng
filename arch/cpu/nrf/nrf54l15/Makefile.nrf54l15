@@ -57,6 +57,19 @@ endif
 
 include $(CONTIKI)/$(CONTIKI_NG_CM33_DIR)/Makefile.cm33
 
+# Programming. J-Link boards (the DK) use the nrfutil rules of
+# Makefile.nrf, which erase only the RRAM the image covers, so xmem data
+# survives. Boards with NRF54L15_OPENOCD_CFG (the XIAO) use OpenOCD.
+NRF_DEVICE_FAMILY = nrf54l
+NRFUTIL_CORE = --core application
+# NRFUTIL_SERIAL selected the DK in the earlier rules.
+ifneq ($(NRFUTIL_SERIAL),)
+  NRF_UPLOAD_SN ?= $(NRFUTIL_SERIAL)
+endif
+ifneq ($(NRF54L15_OPENOCD_CFG),)
+  NRF_JLINK_UPLOAD = 0
+endif
+
 include $(CONTIKI_CPU)/Makefile.nrf
 
 CONTIKI_CPU_SOURCEFILES := $(filter-out watchdog-arch.c,$(CONTIKI_CPU_SOURCEFILES))
@@ -91,54 +104,29 @@ CONTIKI_SOURCEFILES += tz-minimal-platform.c
 endif
 endif
 
-# Override upload/flash targets from Makefile.nrf for nRF54L15.
-# Boards can optionally provide an OpenOCD config; otherwise default to J-Link.
-NRFJPROG ?= nrfjprog
-JLINKEXE ?= JLinkExe
-NRFUTIL ?= nrfutil
-NRFUTIL_SERIAL ?=
-NRF54L15_JLINK_DEVICE ?= nRF54L15_M33
-NRF54L15_JLINK_IF ?= SWD
-NRF54L15_JLINK_SPEED ?= 4000
-NRFJPROG_OPTIONS += -f NRF54L
-NRF54L15_CAN_USE_OPENOCD := $(if $(NRF54L15_OPENOCD_CFG),$(shell which openocd))
-
-# Generate hex and flash for nRF54L15
+# OpenOCD programming (boards with NRF54L15_OPENOCD_CFG).
 # Usage: make TARGET=nrf BOARD=nrf54l15/xiao hello-world.flash
 #
-# With OpenOCD the device is reset through the board config's secure
-# reset and halted at the reset vector before programming, so that no
-# firmware configuration (TrustZone memory protection, RRAM write
-# permissions) is live while the image is written; this also recovers
-# a board left halted by a failed flash. The image is verified after a
-# second reset-halt, again before any firmware runs, since a TrustZone
-# secure world would make OpenOCD's on-target verification fault, and
-# the core is then released.
+# The device is reset through the board config's secure reset and
+# halted at the reset vector before programming, so that no firmware
+# configuration (TrustZone memory protection, RRAM write permissions)
+# is live while the image is written; this also recovers a board left
+# halted by a failed flash. The image is verified after a second
+# reset-halt, again before any firmware runs, since a TrustZone secure
+# world would make OpenOCD's on-target verification fault, and the
+# core is then released. NRF_UPLOAD_SN selects the probe by its USB
+# serial number when several CMSIS-DAP probes are attached; OpenOCD
+# otherwise takes the first one it finds. Such a board has no other
+# programmer, so a missing openocd is an error.
+ifneq ($(NRF54L15_OPENOCD_CFG),)
 %.flash %.upload: $(OUT_HEX)
-ifneq ($(NRF54L15_CAN_USE_OPENOCD),)
-	@echo "Flashing with OpenOCD..."
-	openocd -f $(NRF54L15_OPENOCD_CFG) \
+	@command -v openocd >/dev/null 2>&1 || { echo 'ERROR: openocd not found; $(BOARD) is programmed with OpenOCD 0.12.0 or newer.' >&2; exit 1; }
+	openocd $(if $(NRF_UPLOAD_SN),-c "adapter serial $(NRF_UPLOAD_SN)") \
+		-f $(NRF54L15_OPENOCD_CFG) \
 		-c "init; nrf54l-reset-halt; nrf54l-load $<; nrf54l-reset-halt; verify_image $<; nrf54l-run; shutdown"
-else ifneq (, $(shell which $(NRFUTIL)))
-	@echo "Flashing with nrfutil..."
-	$(NRFUTIL) device program --firmware $< \
-		$(if $(NRFUTIL_SERIAL),--serial-number $(NRFUTIL_SERIAL),--traits jlink) \
-		--family nrf54l \
-		--core application \
-		--options chip_erase_mode=ERASE_ALL,verify=VERIFY_READ,reset=RESET_SYSTEM
-else ifneq (, $(shell which $(JLINKEXE)))
-	@echo "Flashing with J-Link (JLinkExe)..."
-	@echo "erase\nloadfile $<\nr\ng\nexit\n" | $(JLINKEXE) -device $(NRF54L15_JLINK_DEVICE) -if $(NRF54L15_JLINK_IF) -speed $(NRF54L15_JLINK_SPEED) -autoconnect 1
-else ifneq (, $(shell which $(NRFJPROG)))
-	@echo "Flashing with J-Link (nrfjprog) for debugging support..."
-	$(NRFJPROG) $(NRFJPROG_OPTIONS) --program $< --chiperase --verify --reset
 else
-	@echo "Error: No flashing tool found. Please install one of:"
-	@echo "  - openocd: brew install openocd (macOS) or apt-get install openocd (Linux)"
-	@echo "  - JLinkExe: Install J-Link Software Pack"
-	@echo "  - nrfjprog: Install nRF Command Line Tools"
-	@echo "  - nrfutil: pip install nrfutil"
-	@false
+# .flash is kept as an alias of the nrfutil .upload rule.
+%.flash: %.upload ;
 endif
 
 # Generate hex file from elf
