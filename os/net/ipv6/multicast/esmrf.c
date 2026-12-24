@@ -97,7 +97,7 @@ static struct esmrf_stats stats;
 /* Internal Data */
 /*---------------------------------------------------------------------------*/
 static struct ctimer mcast_periodic;
-static uint8_t mcast_len;
+static uint16_t mcast_len;
 static uip_buf_t mcast_buf;
 static uint8_t fwd_delay;
 static uint8_t fwd_spread;
@@ -136,6 +136,13 @@ icmp_output()
   rpl_dag_t *dag_t;
 
   struct multicast_on_behalf *mob;
+
+  if(uip_slen > UIP_BUFSIZE - UIP_IPH_LEN - UIP_ICMPH_LEN - UIP_ICMP_MOB) {
+    PRINTF("ESMRF: Datagram too long to send on behalf\n");
+    uipbuf_clear();
+    return;
+  }
+
   mob = (struct multicast_on_behalf *)UIP_ICMP_PAYLOAD;
   memmove(&mob->mcast_payload, &uip_buf[UIP_IPUDPH_LEN], uip_slen);
 
@@ -184,20 +191,35 @@ icmp_output()
 static void
 icmp_input()
 {
+  if(c == NULL) {
+    PRINTF("ESMRF: ICMPv6 In, no UDP connection\n");
+    ESMRF_STATS_ADD(icmp_bad);
+    uipbuf_clear();
+    return;
+  }
+
 #if UIP_CONF_IPV6_CHECKS
   if(UIP_ICMP_BUF->icode != ESMRF_ICMP_CODE) {
     PRINTF("ESMRF: ICMPv6 In, bad ICMP code\n");
     ESMRF_STATS_ADD(icmp_bad);
+    uipbuf_clear();
     return;
   }
   if(UIP_IP_BUF->ttl <= 1) {
     PRINTF("ESMRF: ICMPv6 In, bad TTL\n");
     ESMRF_STATS_ADD(icmp_bad);
+    uipbuf_clear();
     return;
   }
 #endif
 
-  uip_remove_ext_hdr();
+  if(!uip_remove_ext_hdr() ||
+     uip_len < uip_l3_icmp_hdr_len + UIP_ICMP_MOB) {
+    PRINTF("ESMRF: ICMPv6 In, bad length\n");
+    ESMRF_STATS_ADD(icmp_bad);
+    uipbuf_clear();
+    return;
+  }
 
   PRINTF("ESMRF: ICMPv6 In from ");
   PRINT6ADDR(&UIP_IP_BUF->srcipaddr);
