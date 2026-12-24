@@ -128,9 +128,24 @@ rpl_dag_leave(void)
   curr_instance.used = 0;
 }
 /*---------------------------------------------------------------------------*/
+static void
+send_nopath_dao_before_poisoning(void)
+{
+  /* Issue a no-path DAO while we still have a parent. Once the state is
+   * DAG_POISONING, rpl_dag_update_state() removes the preferred parent, and
+   * rpl_icmp6_dao_output() calls it first, so no DAO can be sent after. */
+  if(curr_instance.used && !rpl_dag_root_is_root()
+     && curr_instance.dag.state != DAG_POISONING
+     && curr_instance.dag.preferred_parent != NULL) {
+    RPL_LOLLIPOP_INCREMENT(curr_instance.dag.dao_last_seqno);
+    rpl_icmp6_dao_output(0);
+  }
+}
+/*---------------------------------------------------------------------------*/
 void
 rpl_dag_poison_and_leave(void)
 {
+  send_nopath_dao_before_poisoning();
   curr_instance.dag.state = DAG_POISONING;
   rpl_timers_schedule_state_update();
 }
@@ -144,6 +159,7 @@ rpl_dag_periodic(unsigned seconds)
         curr_instance.dag.lifetime > seconds ? curr_instance.dag.lifetime - seconds : 0;
       if(curr_instance.dag.lifetime == 0) {
         LOG_WARN("DAG expired, poison and leave\n");
+        send_nopath_dao_before_poisoning();
         curr_instance.dag.state = DAG_POISONING;
         rpl_timers_schedule_state_update();
       } else if(curr_instance.dag.lifetime < 300 && curr_instance.dag.preferred_parent != NULL) {
