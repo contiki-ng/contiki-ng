@@ -191,7 +191,16 @@ root_node_updated(const linkaddr_t *root, uint8_t is_added)
         LINK_TYPE_NORMAL, root,
         timeslot_tx, get_node_channel_offset(root), 0);
   } else {
-    tsch_schedule_remove_link_by_offsets(sf_tx, timeslot_tx, get_node_channel_offset(root));
+    /* Other roots may share this timeslot and channel offset, so remove
+     * only the link of this root. */
+    struct tsch_link *l = sf_tx != NULL ? list_head(sf_tx->links_list) : NULL;
+    while(l != NULL) {
+      if(l->timeslot == timeslot_tx && linkaddr_cmp(&l->addr, root)) {
+        tsch_schedule_remove_link(sf_tx, l);
+        break;
+      }
+      l = list_item_next(l);
+    }
     tsch_queue_free_packets_to(root);
   }
 }
