@@ -4468,6 +4468,95 @@ UNIT_TEST(test_set_get_payload_error_conf)
   UNIT_TEST_END();
 }
 
+UNIT_TEST_REGISTER(test_set_num_cells_short_body,
+                   "test sixp_pkt_set_num_cells(short_body)");
+UNIT_TEST(test_set_num_cells_short_body)
+{
+  UNIT_TEST_BEGIN();
+
+  /* NumCells of an Add Request is at offset 3, past a 3-octet body */
+  memset(buf, 0, sizeof(buf));
+  memset(ref_data, 0, sizeof(ref_data));
+  UNIT_TEST_ASSERT(
+    sixp_pkt_set_num_cells(SIXP_PKT_TYPE_REQUEST,
+                           (sixp_pkt_code_t)(uint8_t)SIXP_PKT_CMD_ADD,
+                           0x07, buf, 3) == -1);
+  UNIT_TEST_ASSERT(memcmp(buf, ref_data, sizeof(buf)) == 0);
+
+  UNIT_TEST_END();
+}
+
+UNIT_TEST_REGISTER(test_get_reserved_short_body,
+                   "test sixp_pkt_get_reserved(short_body)");
+UNIT_TEST(test_get_reserved_short_body)
+{
+  sixp_pkt_reserved_t result;
+
+  UNIT_TEST_BEGIN();
+
+  /* Reserved of a List Request is at offset 3, past a 3-octet body */
+  memset(buf, 0xff, sizeof(buf));
+  result = 0;
+  UNIT_TEST_ASSERT(
+    sixp_pkt_get_reserved(SIXP_PKT_TYPE_REQUEST,
+                          (sixp_pkt_code_t)(uint8_t)SIXP_PKT_CMD_LIST,
+                          &result, buf, 3) == -1);
+  UNIT_TEST_ASSERT(result == 0);
+
+  UNIT_TEST_END();
+}
+
+UNIT_TEST_REGISTER(test_set_total_num_cells_short_body,
+                   "test sixp_pkt_set_total_num_cells(short_body)");
+UNIT_TEST(test_set_total_num_cells_short_body)
+{
+  UNIT_TEST_BEGIN();
+
+  /* TotalNumCells of a Success Response is 2 octets at offset 0 */
+  memset(buf, 0, sizeof(buf));
+  memset(ref_data, 0, sizeof(ref_data));
+  UNIT_TEST_ASSERT(
+    sixp_pkt_set_total_num_cells(SIXP_PKT_TYPE_RESPONSE,
+                                 (sixp_pkt_code_t)(uint8_t)SIXP_PKT_RC_SUCCESS,
+                                 0x0102, buf, 1) == -1);
+  UNIT_TEST_ASSERT(memcmp(buf, ref_data, sizeof(buf)) == 0);
+
+  UNIT_TEST_END();
+}
+
+UNIT_TEST_REGISTER(test_get_payload_short_body,
+                   "test sixp_pkt_get_payload(short_body)");
+UNIT_TEST(test_get_payload_short_body)
+{
+  uint8_t result[4];
+
+  UNIT_TEST_BEGIN();
+
+  /* A 2-octet payload read into a 4-octet buffer copies only 2 octets */
+  memset(buf, 0x11, sizeof(buf));
+  buf[0] = 0xAB;
+  buf[1] = 0xCD;
+  memset(result, 0, sizeof(result));
+  UNIT_TEST_ASSERT(
+    sixp_pkt_get_payload(SIXP_PKT_TYPE_RESPONSE,
+                         (sixp_pkt_code_t)(uint8_t)SIXP_PKT_RC_SUCCESS,
+                         result, sizeof(result), buf, 2) == 0);
+  UNIT_TEST_ASSERT(result[0] == 0xAB);
+  UNIT_TEST_ASSERT(result[1] == 0xCD);
+  UNIT_TEST_ASSERT(result[2] == 0x00);
+  UNIT_TEST_ASSERT(result[3] == 0x00);
+
+  /* The payload of a Signal Request starts at offset 2, past a 1-octet body */
+  memset(result, 0, sizeof(result));
+  UNIT_TEST_ASSERT(
+    sixp_pkt_get_payload(SIXP_PKT_TYPE_REQUEST,
+                         (sixp_pkt_code_t)(uint8_t)SIXP_PKT_CMD_SIGNAL,
+                         result, sizeof(result), buf, 1) == -1);
+  UNIT_TEST_ASSERT(result[0] == 0x00);
+
+  UNIT_TEST_END();
+}
+
 PROCESS_THREAD(test_process, ev, data)
 {
   PROCESS_BEGIN();
@@ -4618,6 +4707,12 @@ PROCESS_THREAD(test_process, ev, data)
   UNIT_TEST_RUN(test_set_get_payload_success_conf);
   UNIT_TEST_RUN(test_set_get_payload_error_res);
   UNIT_TEST_RUN(test_set_get_payload_error_conf);
+
+  /* short body */
+  UNIT_TEST_RUN(test_set_num_cells_short_body);
+  UNIT_TEST_RUN(test_get_reserved_short_body);
+  UNIT_TEST_RUN(test_set_total_num_cells_short_body);
+  UNIT_TEST_RUN(test_get_payload_short_body);
 
   /* parse */
   UNIT_TEST_RUN(test_parse_valid_version);
