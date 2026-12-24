@@ -206,12 +206,14 @@ PROCESS_NAME(tsch_pending_events_process);
  */
 void tsch_set_join_priority(uint8_t jp);
 /**
- * Set the period at wich TSCH enhanced beacons (EBs) are sent. The period can
- * not be set to exceed TSCH_MAX_EB_PERIOD. Set to 0 to stop sending EBs.
+ * Set the period at which TSCH enhanced beacons (EBs) are sent. A non-zero
+ * period is kept between TSCH_MIN_EB_PERIOD and TSCH_MAX_EB_PERIOD.
+ * Set to 0 to stop sending EBs.
  * Actual transmissions are jittered, spaced by a random number within
  * [period*0.75, period[
  * If RPL is used, the period will be automatically reset by RPL
- * equal to the DIO period whenever the DIO period changes.
+ * equal to the DIO period, within those bounds, whenever the DIO
+ * period changes.
  * Hence, calling `tsch_set_eb_period(0)` is NOT sufficient to disable sending EB!
  * To do that, either configure the node in RPL leaf mode, or
  * use static config for TSCH (`define TSCH_CONF_EB_PERIOD 0`).

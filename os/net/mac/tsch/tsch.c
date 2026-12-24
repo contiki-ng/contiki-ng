@@ -193,10 +193,18 @@ tsch_set_ka_timeout(uint32_t timeout)
   tsch_schedule_keepalive(0);
 }
 /*---------------------------------------------------------------------------*/
+static_assert(TSCH_MIN_EB_PERIOD >= 4,
+              "TSCH_MIN_EB_PERIOD must be at least 4 clock ticks");
+static_assert(TSCH_MIN_EB_PERIOD <= TSCH_MAX_EB_PERIOD,
+              "TSCH_MIN_EB_PERIOD must not exceed TSCH_MAX_EB_PERIOD");
+
 void
 tsch_set_eb_period(uint32_t period)
 {
-  tsch_current_eb_period = MIN(period, TSCH_MAX_EB_PERIOD);
+  if(period > 0) {
+    period = MIN(MAX(period, TSCH_MIN_EB_PERIOD), TSCH_MAX_EB_PERIOD);
+  }
+  tsch_current_eb_period = period;
 }
 /*---------------------------------------------------------------------------*/
 static void
