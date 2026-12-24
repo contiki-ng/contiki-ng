@@ -605,6 +605,10 @@ PT_THREAD(tsch_tx_slot(struct pt *pt, struct rtimer *t))
         /* there is not enough time to turn radio off */
         /*  NETSTACK_RADIO.off(); */
         if(cca_status == 0) {
+          /* The channel is busy and nothing is sent in this slot, so turn
+           * the radio off now. The end of the slot does not do it unless
+           * the radio stays on during the whole timeslot. */
+          tsch_radio_off(TSCH_RADIO_CMD_OFF_WITHIN_TIMESLOT);
           mac_tx_status = MAC_TX_COLLISION;
         } else
 #endif /* TSCH_CCA_ENABLED */
