@@ -1529,12 +1529,15 @@ parse_next:
 
   /*
    * Supported payload, reads out both VHDR and Payload of all packets.
-   *
-   * Note: There will always be at least one byte left to read when we enter
-   *       this loop.
+   * The segment may end right after the Remaining Length, in which case
+   * the rest of the packet arrives in the next one.
    */
   while(conn->in_packet.byte_counter <
         (MQTT_FHDR_SIZE + conn->in_packet.remaining_length)) {
+
+    if(pos >= input_data_len) {
+      return 0;
+    }
 
     if((conn->in_packet.fhdr & 0xF0) == MQTT_FHDR_MSG_TYPE_PUBLISH &&
        conn->in_packet.topic_received == 0) {
@@ -1605,11 +1608,6 @@ parse_next:
       if(pub_status != MQTT_PUBLISH_OK) {
         return 0;
       }
-    }
-
-    if(pos >= input_data_len &&
-       (conn->in_packet.byte_counter < (MQTT_FHDR_SIZE + conn->in_packet.remaining_length))) {
-      return 0;
     }
   }
 
