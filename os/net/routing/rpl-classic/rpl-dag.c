@@ -277,6 +277,11 @@ lollipop_greater_than(int a, int b)
   if(a > RPL_LOLLIPOP_CIRCULAR_REGION && b <= RPL_LOLLIPOP_CIRCULAR_REGION) {
     return (RPL_LOLLIPOP_MAX_VALUE + 1 + b - a) > RPL_LOLLIPOP_SEQUENCE_WINDOWS;
   }
+  /* The same case the other way round: an old value is not greater than
+     an initial value unless it is within the window */
+  if(a <= RPL_LOLLIPOP_CIRCULAR_REGION && b > RPL_LOLLIPOP_CIRCULAR_REGION) {
+    return (RPL_LOLLIPOP_MAX_VALUE + 1 + a - b) <= RPL_LOLLIPOP_SEQUENCE_WINDOWS;
+  }
   /* Otherwise check if a > b and comparable => ok, or
      if they have wrapped and are still comparable. */
   return (a > b && (a - b) < RPL_LOLLIPOP_SEQUENCE_WINDOWS) ||
