@@ -59,14 +59,11 @@ include $(CONTIKI)/$(CONTIKI_NG_CM33_DIR)/Makefile.cm33
 
 include $(CONTIKI_CPU)/Makefile.nrf
 
-CONTIKI_CPU_SOURCEFILES := $(filter-out watchdog-arch.c,$(CONTIKI_CPU_SOURCEFILES))
-CONTIKI_SOURCEFILES := $(filter-out watchdog-arch.c,$(CONTIKI_SOURCEFILES))
-NRFX_C_SRCS := $(filter-out $(NRFX_ROOT)/drivers/src/nrfx_wdt.c,$(NRFX_C_SRCS))
-CONTIKI_SOURCEFILES := $(filter-out nrfx_wdt.c,$(CONTIKI_SOURCEFILES))
-CFLAGS := $(filter-out -DNRFX_WDT_ENABLED,$(CFLAGS))
+# Watchdog: WDT30 (see nrf54l15-def.h). The nrfx driver is built without
+# its timeout interrupt, which the Contiki-NG driver does not use.
 CFLAGS := $(filter-out -DNRFX_WDT0_ENABLED,$(CFLAGS))
-CONTIKI_CPU_SOURCEFILES += watchdog-arch-stub.c
-CONTIKI_SOURCEFILES += watchdog-arch-stub.c
+CFLAGS += -DNRFX_WDT30_ENABLED=1
+CFLAGS += -DNRFX_WDT_CONFIG_NO_IRQ=1
 
 ifeq ($(TRUSTZONE_SECURE_BUILD),1)
 CONTIKI_CPU_DIRS += nrf54l15/partition

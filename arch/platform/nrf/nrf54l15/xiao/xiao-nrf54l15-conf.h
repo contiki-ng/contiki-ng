@@ -15,7 +15,4 @@
 /* RTIMER_SECOND is defined by the OS based on RTIMER_ARCH_SECOND */
 /* which should come from the CPU/platform architecture files */
 
-/* Temporarily disable watchdog until we implement feeding it */
-#define WATCHDOG_CONF_ENABLE 0
-
 #endif /* XIAO_NRF54L15_CONF_H_ */
