@@ -44,6 +44,7 @@
 #include "orchestra.h"
 #include "net/ipv6/uip-ds6-route.h"
 #include "net/packetbuf.h"
+#include "net/ipv6/uip-ds6-nbr.h"
 
 static uint16_t slotframe_handle = 0;
 static struct tsch_slotframe *sf_unicast;
@@ -70,19 +71,44 @@ get_node_channel_offset(const linkaddr_t *addr)
   }
 }
 /*---------------------------------------------------------------------------*/
+/* Neighbors whose addresses hash to the same timeslot share one Tx link.
+ * Tell whether a neighbor other than "except", or the time source, still
+ * needs the link at that timeslot. */
+static int
+cell_still_needed(const linkaddr_t *except, uint16_t timeslot)
+{
+  uip_ds6_nbr_t *nbr;
+  struct tsch_neighbor *ts_nbr;
+  const linkaddr_t *ts_addr;
+  for(nbr = uip_ds6_nbr_head(); nbr != NULL; nbr = uip_ds6_nbr_next(nbr)) {
+    const linkaddr_t *ll = (const linkaddr_t *)uip_ds6_nbr_get_ll(nbr);
+    if(ll != NULL && !linkaddr_cmp(ll, except) && get_node_timeslot(ll) == timeslot) {
+      return 1;
+    }
+  }
+  ts_nbr = tsch_queue_get_time_source();
+  ts_addr = ts_nbr != NULL ? tsch_queue_get_nbr_address(ts_nbr) : NULL;
+  if(ts_addr != NULL && !linkaddr_cmp(ts_addr, except) && get_node_timeslot(ts_addr) == timeslot) {
+    return 1;
+  }
+  return 0;
+}
+/*---------------------------------------------------------------------------*/
 static void
 add_uc_link(const linkaddr_t *linkaddr)
 {
   if(linkaddr != NULL) {
     uint16_t timeslot = get_node_timeslot(linkaddr);
 
-    /* Add a Tx link to the neighbor; do not replace any existing links
-     * at that cell. The channel offset here does not matter:
+    /* Add a Tx link to the neighbor unless one already exists at that cell.
+     * The channel offset here does not matter:
      * select_packet() always sets the right channel offset per packet. */
-    tsch_schedule_add_link(sf_unicast,
-        LINK_OPTION_SHARED | LINK_OPTION_TX,
-        LINK_TYPE_NORMAL, &tsch_broadcast_address,
-        timeslot, 0, 0);
+    if(tsch_schedule_get_link_by_offsets(sf_unicast, timeslot, 0) == NULL) {
+      tsch_schedule_add_link(sf_unicast,
+          LINK_OPTION_SHARED | LINK_OPTION_TX,
+          LINK_TYPE_NORMAL, &tsch_broadcast_address,
+          timeslot, 0, 0);
+    }
   }
 }
 /*---------------------------------------------------------------------------*/
@@ -91,7 +117,9 @@ remove_uc_link(const linkaddr_t *linkaddr)
 {
   if(linkaddr != NULL) {
     uint16_t timeslot = get_node_timeslot(linkaddr);
-    tsch_schedule_remove_link_by_offsets(sf_unicast, timeslot, 0);
+    if(!cell_still_needed(linkaddr, timeslot)) {
+      tsch_schedule_remove_link_by_offsets(sf_unicast, timeslot, 0);
+    }
     tsch_queue_free_packets_to(linkaddr);
   }
 }
