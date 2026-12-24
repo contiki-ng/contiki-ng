@@ -399,8 +399,27 @@ input_l2cap_credit(uint8_t *data)
 }
 /*---------------------------------------------------------------------------*/
 static void
-input_l2cap_frame_signal_channel(uint8_t *data, uint8_t data_len)
+input_l2cap_frame_signal_channel(uint8_t *data, uint16_t data_len)
 {
+  uint16_t cmd_len;
+
+  /*
+   * The command handlers read the code, identifier and length fields
+   * that follow the 4-byte L2CAP header, and then the number of bytes
+   * given by the length field.
+   */
+  if(data_len < 8) {
+    LOG_WARN("l2cap_frame_signal_channel: frame too short: %u\n", data_len);
+    return;
+  }
+
+  memcpy(&cmd_len, &data[6], 2);
+  if(cmd_len > data_len - 8) {
+    LOG_WARN("l2cap_frame_signal_channel: command length %u exceeds frame\n",
+             cmd_len);
+    return;
+  }
+
   if(data[4] == L2CAP_CODE_CREDIT) {
     input_l2cap_credit(&data[5]);
   } else if(data[4] == L2CAP_CODE_CONN_REQ) {
@@ -486,6 +505,10 @@ input(void)
   uint16_t credits;
 
   if(frame_type == FRAME_BLE_RX_EVENT) {
+    if(len < 4) {
+      LOG_WARN("input (RX_EVENT): frame too short: %u\n", len);
+      return;
+    }
     memcpy(&channel_id, &data[2], 2);
     channel = get_channel_for_cid(channel_id);
     LOG_DBG("input %d bytes\n", len);
