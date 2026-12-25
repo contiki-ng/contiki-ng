@@ -169,7 +169,11 @@ struct mpl_msg {
  * h: pointer to the message set entry
  */
 #define MSG_SET_CLEAR_USED(h) ((h)->seed = NULL)
-/* RFC 1982 Serial Number Arithmetic */
+/*
+ * RFC 1982 Serial Number Arithmetic with SERIAL_BITS = 8. Two values that
+ * are 0x80 apart are neither less than nor greater than each other, as
+ * RFC 1982 leaves that comparison undefined.
+ */
 /**
  * \brief s1 is said to be equal s2 if SEQ_VAL_IS_EQ(s1, s2) == 1
  */
@@ -181,8 +185,8 @@ struct mpl_msg {
 #define SEQ_VAL_IS_LT(i1, i2) \
   ( \
     ((i1) != (i2)) && \
-    ((((i1) < (i2)) && ((int16_t)((i2) - (i1)) < 0x100)) || \
-     (((i1) > (i2)) && ((int16_t)((i1) - (i2)) > 0x100))) \
+    ((((i1) < (i2)) && ((int16_t)((i2) - (i1)) < 0x80)) || \
+     (((i1) > (i2)) && ((int16_t)((i1) - (i2)) > 0x80))) \
   )
 
 /**
@@ -191,12 +195,12 @@ struct mpl_msg {
 #define SEQ_VAL_IS_GT(i1, i2) \
   ( \
     ((i1) != (i2)) && \
-    ((((i1) < (i2)) && ((int16_t)((i2) - (i1)) > 0x100)) || \
-     (((i1) > (i2)) && ((int16_t)((i1) - (i2)) < 0x100))) \
+    ((((i1) < (i2)) && ((int16_t)((i2) - (i1)) > 0x80)) || \
+     (((i1) > (i2)) && ((int16_t)((i1) - (i2)) < 0x80))) \
   )
 
 /**
- * \brief Add n to s: (s + n) modulo (2 ^ SERIAL_BITS) => ((s + n) % 0x8000)
+ * \brief Add n to s: (s + n) modulo (2 ^ SERIAL_BITS) => ((s + n) % 0x100)
  */
 #define SEQ_VAL_ADD(s, n) (((s) + (n)) % 0x100)
 /*---------------------------------------------------------------------------*/
