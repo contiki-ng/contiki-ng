@@ -6,3 +6,10 @@
  * stays off: it is very verbose and is lossy under load. */
 #define LOG_CONF_LEVEL_RPL              LOG_LEVEL_WARN
 #define LOG_CONF_LEVEL_MAC              LOG_LEVEL_INFO
+
+/* Optionally use OF0, so that a better-ranked parent is always preferred and
+ * a scripted move switches the RPL parent (and the TSCH time source) quickly. */
+#ifdef TEST_CONF_USE_OF0
+#define RPL_CONF_OF_OCP                 RPL_OCP_OF0
+#define RPL_CONF_SUPPORTED_OFS          { &rpl_of0 }
+#endif
