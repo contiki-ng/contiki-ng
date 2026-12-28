@@ -2105,6 +2105,8 @@ uip_process(uint8_t flag)
   uip_connr->rcv_nxt[3] = UIP_TCP_BUF->seqno[3];
   uip_add_rcv_nxt(1);
 
+  /* The MSS to use if the SYN does not carry an MSS option. */
+  uip_connr->initialmss = uip_connr->mss = UIP_TCP_MSS;
   process_tcp_options(uip_connr);
 
   /* Our response will be a SYNACK. */
