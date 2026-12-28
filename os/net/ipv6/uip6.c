@@ -2171,6 +2171,9 @@ uip_process(uint8_t flag)
      c) and the length of the IP header (20 bytes). */
   uip_len = uip_len - c - UIP_IPH_LEN;
 
+  /* The data starts after the TCP options, if there are any. */
+  uip_appdata = &uip_buf[UIP_IPH_LEN + c];
+
   /*
    * Accept segments within the receive window and handle overlapping data.
    *
