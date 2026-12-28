@@ -335,12 +335,12 @@ edhoc_handler_msg_2(edhoc_msg_2_t *msg2, edhoc_context_t *ctx,
   /* Gen KS_2e */
   if(msg2->gy_ciphertext_2_sz <= ECC_KEY_LEN) {
     LOG_ERR("Invalid ciphertext size: %zu <= %d\n", msg2->gy_ciphertext_2_sz, ECC_KEY_LEN);
-    return 0;
+    return EDHOC_ERR_MSG_MALFORMED;
   }
   int ciphertext2_sz = msg2->gy_ciphertext_2_sz - ECC_KEY_LEN;
   if(ciphertext2_sz > EDHOC_MAX_BUFFER) {
     LOG_ERR("Ciphertext size exceeds maximum buffer: %d > %d\n", ciphertext2_sz, EDHOC_MAX_BUFFER);
-    return 0;
+    return EDHOC_ERR_MSG_MALFORMED;
   }
   uint8_t ks_2e[EDHOC_MAX_BUFFER];
   edhoc_generate_keystream_2e(ctx, ciphertext2_sz, ks_2e);
