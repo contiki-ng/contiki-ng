@@ -2697,11 +2697,12 @@ uip_send(const void *data, int len)
   }
   if(copylen > 0) {
     uip_slen = copylen;
+    /* The data may lie within the send buffer, e.g. at uip_appdata. */
     if(data != uip_sappdata) {
       if(uip_sappdata == NULL) {
-        memcpy(UIP_TCP_PAYLOAD, (data), uip_slen);
+        memmove(UIP_TCP_PAYLOAD, (data), uip_slen);
       } else {
-        memcpy(uip_sappdata, (data), uip_slen);
+        memmove(uip_sappdata, (data), uip_slen);
       }
     }
   }
