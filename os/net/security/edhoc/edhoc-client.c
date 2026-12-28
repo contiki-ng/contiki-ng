@@ -446,7 +446,7 @@ handle_rx_msg2(edhoc_client_t *client, edhoc_msg_2_t *msg2)
   if(err == EDHOC_ERR_MSG_MALFORMED) {
     LOG_ERR("error code (%d)\n", err);
     return -1;
-  } else if(err < EDHOC_ERR_MSG_MALFORMED) {
+  } else if(err < 0) {
     handle_msg2_error(err);
     return -1;
   }
