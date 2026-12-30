@@ -46,6 +46,7 @@ rpl-border-router/native \
 rpl-border-router/native:MAKE_ROUTING=MAKE_ROUTING_RPL_CLASSIC \
 rpl-border-router/sky \
 rpl-udp/native:DEFINES=SICSLOWPAN_CONF_COMPRESSION=SICSLOWPAN_COMPRESSION_IPV6 \
+rpl-udp/native:DEFINES=SICSLOWPAN_CONF_COMPRESSION=SICSLOWPAN_COMPRESSION_IPV6,SICSLOWPAN_CONF_FRAG=0 \
 slip-radio/sky \
 nullnet/native \
 nullnet/sky:MAKE_MAC=MAKE_MAC_TSCH \

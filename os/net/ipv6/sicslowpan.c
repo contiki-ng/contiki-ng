@@ -1880,8 +1880,10 @@ output(const linkaddr_t *localdest)
 static void
 input(void)
 {
+#if SICSLOWPAN_CONF_FRAG || SICSLOWPAN_COMPRESSION >= SICSLOWPAN_COMPRESSION_IPHC
   /* size of the IP packet (read from fragment) */
   uint16_t frag_size = 0;
+#endif /* SICSLOWPAN_CONF_FRAG || SICSLOWPAN_COMPRESSION >= SICSLOWPAN_COMPRESSION_IPHC */
   /* offset of the fragment in the IP packet */
   uint8_t frag_offset = 0;
   uint8_t *buffer;
