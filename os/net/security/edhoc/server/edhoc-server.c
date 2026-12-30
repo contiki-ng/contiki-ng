@@ -175,7 +175,7 @@ handle_msg1_state(void)
     return -1;
   }
 
-  if(err < EDHOC_ERR_MSG_MALFORMED) {
+  if(err < 0) {
     LOG_WARN("Send MSG error with code (%d)\n", err);
     edhoc_ctx->buffers.tx_sz =
       edhoc_generate_error_message(edhoc_ctx->buffers.msg_tx, EDHOC_MAX_PAYLOAD_LEN,
@@ -231,7 +231,7 @@ handle_msg3_state(void)
     return -1;
   }
 
-  if(err < EDHOC_ERR_MSG_MALFORMED) {
+  if(err < 0) {
     edhoc_ctx->buffers.tx_sz =
       edhoc_generate_error_message(edhoc_ctx->buffers.msg_tx, EDHOC_MAX_PAYLOAD_LEN,
                           edhoc_ctx, err);
