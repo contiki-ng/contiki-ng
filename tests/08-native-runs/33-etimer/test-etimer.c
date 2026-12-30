@@ -33,7 +33,8 @@
 /**
  * \file
  *         Tests that an event timer shorter than SELECT_TIMEOUT expires on
- *         time on the native platform.
+ *         time on the native platform, and that one moved into the past by
+ *         etimer_adjust() expires at once.
  */
 #include "contiki.h"
 #include "unit-test/unit-test.h"
@@ -53,6 +54,7 @@ AUTOSTART_PROCESSES(&test_etimer_process);
 #define SLACK (CLOCK_SECOND / 4)
 
 static clock_time_t expired_at[ROUNDS + 1];
+static clock_time_t adjusted_delay;
 /*---------------------------------------------------------------------------*/
 UNIT_TEST_REGISTER(periodic_on_time,
                    "A periodic etimer below SELECT_TIMEOUT expires on time");
@@ -76,9 +78,24 @@ UNIT_TEST(periodic_on_time)
   UNIT_TEST_END();
 }
 /*---------------------------------------------------------------------------*/
+UNIT_TEST_REGISTER(adjusted_into_past,
+                   "An etimer moved into the past by etimer_adjust() expires at once");
+UNIT_TEST(adjusted_into_past)
+{
+  UNIT_TEST_BEGIN();
+
+  printf("adjusted etimer expired after %lu ticks\n",
+         (unsigned long)adjusted_delay);
+  UNIT_TEST_ASSERT(adjusted_delay <= SLACK);
+
+  UNIT_TEST_END();
+}
+/*---------------------------------------------------------------------------*/
 PROCESS_THREAD(test_etimer_process, ev, data)
 {
   static struct etimer et;
+  static struct etimer later;
+  static clock_time_t adjusted_at;
   static int round;
 
   PROCESS_BEGIN();
@@ -96,9 +113,25 @@ PROCESS_THREAD(test_etimer_process, ev, data)
   }
   etimer_stop(&et);
 
-  UNIT_TEST_RUN(periodic_on_time);
+  /*
+   * Move a pending etimer into the past while another one is pending
+   * further ahead. The etimer process must check the timers at once
+   * rather than wait for the other one.
+   */
+  etimer_set(&later, 5 * CLOCK_SECOND);
+  etimer_set(&et, 3 * CLOCK_SECOND);
+  PROCESS_PAUSE();
+  adjusted_at = clock_time();
+  etimer_adjust(&et, -5 * (int)CLOCK_SECOND);
+  PROCESS_WAIT_EVENT_UNTIL(ev == PROCESS_EVENT_TIMER && etimer_expired(&et));
+  adjusted_delay = clock_time() - adjusted_at;
+  etimer_stop(&later);
 
-  if(!UNIT_TEST_PASSED(periodic_on_time)) {
+  UNIT_TEST_RUN(periodic_on_time);
+  UNIT_TEST_RUN(adjusted_into_past);
+
+  if(!UNIT_TEST_PASSED(periodic_on_time) ||
+     !UNIT_TEST_PASSED(adjusted_into_past)) {
     printf("=check-me= FAILED\n");
     printf("---\n");
   }
