@@ -416,6 +416,18 @@ add_fragment(uint16_t tag, uint16_t frag_size, uint8_t offset)
     return -1;
   }
 
+  /*
+   * The datagram size must be the same in all fragments. Otherwise the
+   * size used for completion and delivery could exceed the part of
+   * uip_buf that copy_frags2uip() clears, and expose earlier packets.
+   */
+  if(frag_size != frag_info[i].len) {
+    LOG_WARN("reassembly: datagram size mismatch - tag: %d size: %u expected: %u\n",
+             tag, frag_size, frag_info[i].len);
+    clear_fragments(i);
+    return -1;
+  }
+
   /* i is the index of the reassembly context */
   len = store_fragment(i, offset);
   if(len < 0 && timeout_fragments(i) > 0) {
