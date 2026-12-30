@@ -4,6 +4,10 @@ ifeq ($(MAKE_WITH_DTLS),1)
 
  # Use Mbed TLS library as default
   MBEDTLS_PATH := os/net/security/mbedtls
+  # Without MBEDTLS_HAVE_TIME_DATE, x509_crt.c passes on a timestamp that is
+  # neither set nor used, which Clang 21 warns about. Older Clang versions
+  # do not know this warning, so also accept unknown warning options.
+  $(OBJECTDIR)/x509_crt.o: CFLAGS += -Wno-unknown-warning-option -Wno-uninitialized-const-pointer
 
   CFLAGS += -DMBEDTLS_CONFIG_FILE=\"os/net/app-layer/coap/mbedtls-support/mbedtls-config.h\"
 

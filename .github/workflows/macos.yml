@@ -1,0 +1,120 @@
+# Contiki-NG CI tests on macOS
+#
+# macOS runners are scarce, so this does not run for every pull request.
+# It runs:
+#   * on every push (or merge) to develop
+#   * on a pull request when a maintainer adds the ci-macos label
+#   * on demand from the Actions tab ("Run workflow")
+name: macOS
+
+on:
+  push:
+    branches: [ develop ]
+  pull_request:
+    branches: [ master, develop, release-* ]
+    types: [ labeled ]
+  workflow_dispatch:
+
+# A new push to develop, or adding the label again, cancels the previous run.
+# Include the label name so that adding other labels does not cancel a run.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name == 'pull_request' && format('pr-{0}-{1}', github.event.pull_request.number, github.event.label.name) || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  macos-arm64:
+    if: github.event_name != 'pull_request' || github.event.label.name == 'ci-macos'
+    # arm64 macOS runners are scarce; the image version does not seem to
+    # matter for getting one.
+    runs-on: macos-latest
+    timeout-minutes: 45
+    env:
+      HOMEBREW_NO_INSTALL_CLEANUP: 1
+      HOMEBREW_NO_ANALYTICS: 1
+      HOMEBREW_NO_AUTO_UPDATE: 1
+      # The tests that build or run different native and Cooja code with
+      # Apple clang. Not included:
+      #   * rpl-lite, rpl-classic, documentation, script-base: Linux is
+      #     enough, they add next to no code that the other tests lack.
+      #   * renode-simulation, compile-arm-ports, simulation-base: need
+      #     cross toolchains.
+      #   * tun-rpl-br: the native-border-router tests (07, 09) get 100%
+      #     ping loss on macOS.
+      #   * native-runs: kill_bg in tests/utils.sh is not portable.
+      #   * nat64-standalone, coap-lwm2m: untested on macOS.
+      MACOS_TESTS: compile-base ieee802154 ipv6 ipv6-nbr packet-parsing security-protocols
+
+    steps:
+    # The tests only build native and Cooja targets, so skip the large ARM
+    # SDK submodules and their LFS objects.
+    - name: Checkout github repo
+      uses: actions/checkout@v7
+      with:
+        fetch-depth: 2
+        submodules: false
+        persist-credentials: false
+    - name: Checkout the needed submodules
+      run: |
+        git submodule update --init --recursive --depth 1 \
+          tools/cooja os/net/security/mbedtls os/net/security/micro-ecc
+        echo COOJA_COMMIT=$(git -C tools/cooja log -1 --oneline | cut -d" " -f1) >> $GITHUB_ENV
+        echo SOURCE_DATE_EPOCH=$(git log -1 --pretty=%ct) >> $GITHUB_ENV
+
+    # GNU make 4.x, and gtimeout for tests/utils.sh.
+    - name: Install software
+      timeout-minutes: 10
+      run: |
+        brew install coreutils make
+        echo "$(brew --prefix)/opt/make/libexec/gnubin" >> $GITHUB_PATH
+
+    - name: ccache
+      uses: hendrikmuhs/ccache-action@v1.2.27
+      with:
+        key: compilation-macos
+        max-size: 160M
+
+    # Keep a cache of the Cooja build files and gradle files. Keyed on Cooja
+    # repo commit to ensure clean rebuild when updating Cooja submodule.
+    - name: Cache Cooja Artifacts
+      uses: actions/cache@v6
+      with:
+        path: |
+          tools/cooja/build
+          tools/cooja/.gradle
+          tools/cooja/.gradle_home
+        key: cooja-${{ runner.os }}-gradle-deps-${{ env.COOJA_COMMIT }}
+
+    # Pre-install a Java 25 to avoid 503 responses in Gradle.
+    - name: Setup Java 25
+      uses: actions/setup-java@v6
+      with:
+        java-version: 25
+        distribution: 'zulu'
+
+    - name: Execute tests
+      run: |
+        # Cache restores write-time timestamps, update timestamps to be more
+        # recent than the files that were just checked out. Ensure the command
+        # is successful with empty cache.
+        find tools/cooja/build tools/cooja/.gradle -exec touch {} \; 2>/dev/null || true
+        make --version | head -1
+        # Run all tests even if one fails, and list the failed ones.
+        failed=
+        for t in $MACOS_TESTS; do
+          echo "::group::$t"
+          if make -C tests/??-$t && ./tests/check-test.sh `pwd`/tests/??-$t; then
+            result=OK
+          else
+            result=FAIL
+            failed="$failed $t"
+          fi
+          echo "::endgroup::"
+          echo "$t: $result"
+        done
+        if [ -n "$failed" ]; then
+          echo "::error::Failed tests:$failed"
+          exit 1
+        fi
