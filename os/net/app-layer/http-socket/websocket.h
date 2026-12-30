@@ -60,6 +60,9 @@ typedef void (* websocket_callback)(struct websocket *s,
 #define WEBSOCKET_MAX_MSGLEN 200
 #endif /* WEBSOCKET_CONF_MAX_MSGLEN */
 
+/* RFC 6455 limits the payload of a control frame to 125 bytes. */
+#define WEBSOCKET_MAX_CONTROL_LEN 125
+
 struct websocket {
   struct websocket *next;     /* Must be first. */
   struct websocket_http_client_state s;
@@ -74,6 +77,10 @@ struct websocket {
   uint8_t headercacheptr;
   uint8_t headercache[10]; /* The maximum websocket header + mask is 6
                               + 4 bytes long */
+
+  /* The payload of the control frame being received. */
+  uint8_t controllen;
+  uint8_t control[WEBSOCKET_MAX_CONTROL_LEN];
 };
 
 enum {
@@ -84,6 +91,7 @@ enum {
   WEBSOCKET_STATE_RECEIVING_HEADER = 4,
   WEBSOCKET_STATE_HEADER_RECEIVED = 5,
   WEBSOCKET_STATE_RECEIVING_DATA = 6,
+  WEBSOCKET_STATE_RECEIVING_CONTROL = 7,
 };
 
 

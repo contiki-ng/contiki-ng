@@ -58,6 +58,7 @@ LIST(websocketlist);
 #define WEBSOCKET_OPCODE_CLOSE  0x08
 #define WEBSOCKET_OPCODE_PING   0x09
 #define WEBSOCKET_OPCODE_PONG   0x0a
+#define WEBSOCKET_OPCODE_CONTROL 0x08 /* Set in the opcodes of control frames. */
 
 #define WEBSOCKET_MASK_BIT      0x80
 #define WEBSOCKET_LEN_MASK      0x7f
@@ -331,6 +332,41 @@ receive_header_byte(struct websocket *s, uint8_t byte)
   return 0;
 }
 /*---------------------------------------------------------------------------*/
+/* Act on a control frame once its whole payload is in s->control. */
+static void
+handle_control_frame(struct websocket *s)
+{
+  struct websocket_frame_hdr *hdr;
+
+  hdr = (struct websocket_frame_hdr *)s->headercache;
+
+  if(s->opcode == WEBSOCKET_OPCODE_PING) {
+    /* If the opcode is ping, we change the opcode to a pong, and
+     * send the data back. */
+    hdr->opcode = (hdr->opcode & (~WEBSOCKET_OPCODE_MASK)) |
+      WEBSOCKET_OPCODE_PONG;
+    websocket_http_client_send(&s->s, (const uint8_t*)hdr, 2);
+    if(s->controllen > 0) {
+      websocket_http_client_send(&s->s, s->control, s->controllen);
+    }
+    LOG_INFO("Got ping\n");
+    call(s, WEBSOCKET_PINGED, NULL, 0);
+  } else if(s->opcode == WEBSOCKET_OPCODE_PONG) {
+    /* If the opcode is pong, we call the application to let it
+       know we got a pong. */
+    LOG_INFO("Got pong\n");
+    call(s, WEBSOCKET_PONG_RECEIVED, NULL, 0);
+  } else if(s->opcode == WEBSOCKET_OPCODE_CLOSE) {
+    /* If the opcode is a close, we send a close frame back. */
+    websocket_http_client_send(&s->s, (const uint8_t*)hdr, 2);
+    if(s->controllen > 0) {
+      websocket_http_client_send(&s->s, s->control, s->controllen);
+    }
+    LOG_INFO("Got close, sending close\n");
+    websocket_http_client_close(&s->s);
+  }
+}
+/*---------------------------------------------------------------------------*/
 /* Callback function. Called from the webclient module when HTTP data
  * has arrived.
  */
@@ -422,35 +458,21 @@ websocket_http_client_datahandler(struct websocket_http_client_state *client_sta
        * s->opcode field. */
       s->opcode = hdr->opcode & WEBSOCKET_OPCODE_MASK;
 
-      if(s->opcode == WEBSOCKET_OPCODE_PING) {
-        /* If the opcode is ping, we change the opcode to a pong, and
-         * send the data back. */
-        hdr->opcode = (hdr->opcode & (~WEBSOCKET_OPCODE_MASK)) |
-          WEBSOCKET_OPCODE_PONG;
-        websocket_http_client_send(&s->s, (const uint8_t*)hdr, 2);
-        if(s->left > 0) {
-          websocket_http_client_send(&s->s, (const uint8_t*)data, s->left);
+      if(s->opcode & WEBSOCKET_OPCODE_CONTROL) {
+        /* Collect the payload of a control frame before acting on
+           it, as it may arrive in several segments. */
+        if((hdr->len & WEBSOCKET_LEN_MASK) > WEBSOCKET_MAX_CONTROL_LEN) {
+          LOG_WARN("Control frame too long, closing\n");
+          s->state = WEBSOCKET_STATE_WAITING_FOR_HEADER;
+          websocket_http_client_close(&s->s);
+          return;
         }
-        LOG_INFO("Got ping\n");
-        call(s, WEBSOCKET_PINGED, NULL, 0);
-        s->state = WEBSOCKET_STATE_WAITING_FOR_HEADER;
-      } else if(s->opcode == WEBSOCKET_OPCODE_PONG) {
-          /* If the opcode is pong, we call the application to let it
-           know we got a pong. */
-        LOG_INFO("Got pong\n");
-        call(s, WEBSOCKET_PONG_RECEIVED, NULL, 0);
-        s->state = WEBSOCKET_STATE_WAITING_FOR_HEADER;
-      } else if(s->opcode == WEBSOCKET_OPCODE_CLOSE) {
-        /* If the opcode is a close, we send a close frame back. */
-        hdr->opcode = (hdr->opcode & (~WEBSOCKET_OPCODE_MASK)) |
-          WEBSOCKET_OPCODE_CLOSE;
-        websocket_http_client_send(&s->s, (const uint8_t*)hdr, 2);
-        if(s->left > 0) {
-          websocket_http_client_send(&s->s, (const uint8_t*)data, s->left);
+        s->controllen = 0;
+        s->state = WEBSOCKET_STATE_RECEIVING_CONTROL;
+        if(datalen > 0 || s->left == 0) {
+          websocket_http_client_datahandler(client_state, data, datalen);
         }
-        LOG_INFO("Got close, sending close\n");
-        s->state = WEBSOCKET_STATE_WAITING_FOR_HEADER;
-        websocket_http_client_close(&s->s);
+        return;
       } else if(s->opcode == WEBSOCKET_OPCODE_BIN ||
                 s->opcode == WEBSOCKET_OPCODE_TEXT) {
 
@@ -507,6 +529,27 @@ websocket_http_client_datahandler(struct websocket_http_client_state *client_sta
           websocket_http_client_datahandler(client_state,
                                             data, datalen);
 
+        }
+      }
+    } else if(s->state == WEBSOCKET_STATE_RECEIVING_CONTROL) {
+      uint16_t len;
+
+      len = MIN(s->left, datalen);
+      memcpy(&s->control[s->controllen], data, len);
+      s->controllen += len;
+      s->left -= len;
+      data += len;
+      datalen -= len;
+
+      if(s->left == 0) {
+        s->state = WEBSOCKET_STATE_WAITING_FOR_HEADER;
+        handle_control_frame(s);
+
+        /* Keep parsing if more frames follow and the connection is
+           still open. */
+        if(datalen > 0 && s->opcode != WEBSOCKET_OPCODE_CLOSE) {
+          websocket_http_client_datahandler(client_state,
+                                            data, datalen);
         }
       }
     }
