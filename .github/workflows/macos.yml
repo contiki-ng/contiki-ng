@@ -71,7 +71,7 @@ jobs:
         echo "$(brew --prefix)/opt/make/libexec/gnubin" >> $GITHUB_PATH
 
     - name: ccache
-      uses: hendrikmuhs/ccache-action@v1.2.27
+      uses: hendrikmuhs/ccache-action@v1.2.28
       with:
         key: compilation-macos
         max-size: 160M
