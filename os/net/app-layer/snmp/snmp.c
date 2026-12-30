@@ -98,7 +98,8 @@ PROCESS_THREAD(snmp_process, ev, data)
     snmp_packet.in = (uint8_t *)uip_appdata;
     snmp_packet.used = uip_datalen();
 
-    snmp_packet.out = (uint8_t *)(uip_appdata + UIP_BUFSIZE - UIP_IPUDPH_LEN);
+    /* The encoders write backwards from the last byte of the buffer. */
+    snmp_packet.out = &uip_buf[UIP_BUFSIZE - 1];
     snmp_packet.max = UIP_BUFSIZE - UIP_IPUDPH_LEN;
 
     /* Handle the request */
