@@ -94,19 +94,23 @@ res_post_handler(coap_message_t *request, coap_message_t *response, uint8_t *buf
     }
   } else {
     /* request for more blocks */
+    size_t len;
+
     if(*offset >= big_msg_len) {
       coap_set_status_code(response, BAD_OPTION_4_02);
       coap_set_payload(response, "BlockOutOfScope", 15);
       return;
     }
 
-    memcpy(buffer, big_msg + *offset, 32);
-    if(big_msg_len - *offset < preferred_size) {
-      preferred_size = big_msg_len - *offset;
+    /* Send the block, or what is left of the message, and nothing else. */
+    len = MIN(big_msg_len - *offset, preferred_size);
+    memcpy(buffer, big_msg + *offset, len);
+    if(*offset + len == big_msg_len) {
+      /* This is the last block. */
       *offset = -1;
     } else {
-      *offset += preferred_size;
+      *offset += len;
     }
-    coap_set_payload(response, buffer, preferred_size);
+    coap_set_payload(response, buffer, len);
   }
 }
