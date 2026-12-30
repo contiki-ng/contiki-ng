@@ -167,6 +167,17 @@
 
 #define CC_ACCESS_NOW(type, variable) (*(volatile type *)&(variable))
 
+/** \def CC_COMPILER_BARRIER()
+ * This macro prevents the compiler from moving memory accesses across
+ * it, for instance to publish data to an interrupt handler only after
+ * it has been written. It does not order accesses in the hardware.
+ */
+#ifdef CC_CONF_COMPILER_BARRIER
+#define CC_COMPILER_BARRIER() CC_CONF_COMPILER_BARRIER()
+#else
+#define CC_COMPILER_BARRIER() __asm__ volatile("" ::: "memory")
+#endif /* CC_CONF_COMPILER_BARRIER */
+
 #ifndef NULL
 #define NULL 0
 #endif /* NULL */

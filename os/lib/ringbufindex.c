@@ -44,6 +44,7 @@
 
 #include <string.h>
 #include "lib/ringbufindex.h"
+#include "sys/cc.h"
 
 /* Initialize a ring buffer. The size must be a power of two */
 void
@@ -65,10 +66,19 @@ ringbufindex_put(struct ringbufindex *r)
      ringbufindex_get() function. To avoid this, access to ->get_ptr must
      be atomic. We use an uint8_t type, which makes access atomic on
      most platforms, but C does not guarantee this.
+
+     ->get_ptr is read with CC_ACCESS_NOW so that a caller waiting in a
+     loop sees the other side's updates.
    */
-  if(((r->put_ptr - r->get_ptr) & r->mask) == r->mask) {
+  if(((r->put_ptr - CC_ACCESS_NOW(uint8_t, r->get_ptr)) & r->mask) == r->mask) {
     return 0;
   }
+  /*
+   * The caller has written the element at the old index. Keep the
+   * compiler from moving that write after the update of ->put_ptr,
+   * which makes the element visible to the reader.
+   */
+  CC_COMPILER_BARRIER();
   r->put_ptr = (r->put_ptr + 1) & r->mask;
   return 1;
 }
@@ -80,7 +90,8 @@ ringbufindex_peek_put(const struct ringbufindex *r)
   /* Check if there are bytes in the buffer. If so, we return the
      first one. If there are no bytes left, we return -1.
    */
-  if(((r->put_ptr - r->get_ptr) & r->mask) == r->mask) {
+  if(((r->put_ptr - CC_ACCESS_NOW(const uint8_t, r->get_ptr)) & r->mask) ==
+     r->mask) {
     return -1;
   }
   return r->put_ptr;
@@ -100,9 +111,20 @@ ringbufindex_get(struct ringbufindex *r)
      ringbufindex_put() function. To avoid this, access to ->get_ptr must
      be atomic. We use an uint8_t type, which makes access atomic on
      most platforms, but C does not guarantee this.
+
+     ->put_ptr is read with CC_ACCESS_NOW so that a caller waiting in a
+     loop sees the other side's updates.
    */
-  if(((r->put_ptr - r->get_ptr) & r->mask) != 0) {
+  if(((CC_ACCESS_NOW(uint8_t, r->put_ptr) - r->get_ptr) & r->mask) != 0) {
     get_ptr = r->get_ptr;
+    /*
+     * Keep the compiler from moving a read of the element across this
+     * point. A read made before, through ringbufindex_peek_get(), must
+     * stay before the update of ->get_ptr, which lets the writer reuse
+     * the element, and a read made after must stay after the check of
+     * ->put_ptr.
+     */
+    CC_COMPILER_BARRIER();
     r->get_ptr = (r->get_ptr + 1) & r->mask;
     return get_ptr;
   } else {
@@ -117,7 +139,12 @@ ringbufindex_peek_get(const struct ringbufindex *r)
   /* Check if there are bytes in the buffer. If so, we return the
      first one. If there are no bytes left, we return -1.
    */
-  if(((r->put_ptr - r->get_ptr) & r->mask) != 0) {
+  if(((CC_ACCESS_NOW(const uint8_t, r->put_ptr) - r->get_ptr) & r->mask) != 0) {
+    /*
+     * Keep the compiler from reading the element before ->put_ptr,
+     * which would return an element older than the index says.
+     */
+    CC_COMPILER_BARRIER();
     return r->get_ptr;
   } else {
     return -1;
