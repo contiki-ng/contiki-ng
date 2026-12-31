@@ -84,8 +84,14 @@ udp_rx_callback(struct simple_udp_connection *c,
 {
   uint32_t count;
   int is_response;
+
+  if(datalen < sizeof(count)) {
+    LOG_WARN("Ignoring a %u-byte message\n", datalen);
+    return;
+  }
+
   /* Copy and parse payload */
-  memcpy(&count, data, sizeof(uint32_t));
+  memcpy(&count, data, sizeof(count));
   /* Most significant bit: request (0) / response (1) */
   is_response = count & 0x80000000;
   count &= 0x7fffffff;
