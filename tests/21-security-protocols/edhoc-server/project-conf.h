@@ -7,8 +7,13 @@
 
 #define EDHOC_CONF_CID 0x27  /* RFC 9529 C_R (responder CID) = -8 in CBOR */
 
-// Large size to avoid usage of block-wise
+/*
+ * Large enough that no EDHOC message is sent in blocks. A test of
+ * block-wise transfer sets a smaller size through DEFINES.
+ */
+#ifndef COAP_MAX_CHUNK_SIZE
 #define COAP_MAX_CHUNK_SIZE 300
+#endif
 
 /* Set authentication KID based on credential type */
 #ifdef MAKE_EDHOC_CREDS_INTEROP_SIGN
