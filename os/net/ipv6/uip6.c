@@ -2105,6 +2105,8 @@ uip_process(uint8_t flag)
   uip_connr->rcv_nxt[3] = UIP_TCP_BUF->seqno[3];
   uip_add_rcv_nxt(1);
 
+  /* The MSS to use if the SYN does not carry an MSS option. */
+  uip_connr->initialmss = uip_connr->mss = UIP_TCP_MSS;
   process_tcp_options(uip_connr);
 
   /* Our response will be a SYNACK. */
@@ -2170,6 +2172,9 @@ uip_process(uint8_t flag)
      calculated by subtracing the length of the TCP header (in
      c) and the length of the IP header (20 bytes). */
   uip_len = uip_len - c - UIP_IPH_LEN;
+
+  /* The data starts after the TCP options, if there are any. */
+  uip_appdata = &uip_buf[UIP_IPH_LEN + c];
 
   /*
    * Accept segments within the receive window and handle overlapping data.
@@ -2697,11 +2702,12 @@ uip_send(const void *data, int len)
   }
   if(copylen > 0) {
     uip_slen = copylen;
+    /* The data may lie within the send buffer, e.g. at uip_appdata. */
     if(data != uip_sappdata) {
       if(uip_sappdata == NULL) {
-        memcpy(UIP_TCP_PAYLOAD, (data), uip_slen);
+        memmove(UIP_TCP_PAYLOAD, (data), uip_slen);
       } else {
-        memcpy(uip_sappdata, (data), uip_slen);
+        memmove(uip_sappdata, (data), uip_slen);
       }
     }
   }
