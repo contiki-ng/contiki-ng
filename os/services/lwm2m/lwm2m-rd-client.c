@@ -334,6 +334,30 @@ lwm2m_rd_client_update_triggered(const coap_endpoint_t *server_ep)
   /* Here we need to do an CoAP timer poll - to get a quick request transmission! */
 }
 /*---------------------------------------------------------------------------*/
+int
+lwm2m_rd_client_is_server_endpoint(const coap_endpoint_t *ep)
+{
+  lwm2m_session_info_t *session_info;
+
+  if(ep == NULL) {
+    return 0;
+  }
+
+  for(session_info = list_head(session_info_list);
+      session_info != NULL;
+      session_info = session_info->next) {
+    if(session_info->has_registration_server_info &&
+       coap_endpoint_cmp(&session_info->server_ep, ep)) {
+      return 1;
+    }
+    if(session_info->has_bs_server_info &&
+       coap_endpoint_cmp(&session_info->bs_server_ep, ep)) {
+      return 1;
+    }
+  }
+  return 0;
+}
+/*---------------------------------------------------------------------------*/
 /*
  * A client initiated bootstrap starts with a POST to /bs?ep={session_info.ep},
  * on the bootstrap server. The server should reply with 2.04.

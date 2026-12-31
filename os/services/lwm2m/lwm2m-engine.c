@@ -90,6 +90,20 @@
 #include "lwm2m-rd-client.h"
 #endif
 
+/*
+ * Accept requests only from the LwM2M or bootstrap server of a session.
+ * The servers are known only through the RD client.
+ */
+#ifdef LWM2M_ENGINE_CONF_CHECK_REQUEST_SOURCE
+#define CHECK_REQUEST_SOURCE LWM2M_ENGINE_CONF_CHECK_REQUEST_SOURCE
+#else
+#define CHECK_REQUEST_SOURCE USE_RD_CLIENT
+#endif
+
+#if CHECK_REQUEST_SOURCE && !USE_RD_CLIENT
+#error "LWM2M_ENGINE_CONF_CHECK_REQUEST_SOURCE requires the RD client"
+#endif
+
 #if LWM2M_QUEUE_MODE_ENABLED
 #include "lwm2m-queue-mode.h"
 #include "lwm2m-notification-queue.h"
@@ -1357,6 +1371,21 @@ next_object_instance(const lwm2m_context_t *context, lwm2m_object_t *object,
   return object->impl->get_next(last, NULL);
 }
 /*---------------------------------------------------------------------------*/
+static int
+request_from_server(coap_message_t *request, coap_message_t *response)
+{
+#if CHECK_REQUEST_SOURCE
+  if(!lwm2m_rd_client_is_server_endpoint(coap_get_src_endpoint(request))) {
+    LOG_WARN("Rejecting a request from ");
+    LOG_WARN_COAP_EP(coap_get_src_endpoint(request));
+    LOG_WARN_(", which is not a server\n");
+    coap_set_status_code(response, UNAUTHORIZED_4_01);
+    return 0;
+  }
+#endif /* CHECK_REQUEST_SOURCE */
+  return 1;
+}
+/*---------------------------------------------------------------------------*/
 static coap_handler_status_t
 lwm2m_handler_callback(coap_message_t *request, coap_message_t *response,
                        uint8_t *buffer, uint16_t buffer_size, int32_t *offset)
@@ -1430,6 +1459,9 @@ lwm2m_queue_mode_request_received();
   url_len = coap_get_header_uri_path(request, &url);
 
   if(url_len == 2 && strncmp("bs", url, 2) == 0) {
+    if(!request_from_server(request, response)) {
+      return COAP_HANDLER_STATUS_PROCESSED;
+    }
     LOG_INFO("BOOTSTRAPPED!!!\n");
     coap_set_status_code(response, CHANGED_2_04);
     return COAP_HANDLER_STATUS_PROCESSED;
@@ -1440,6 +1472,10 @@ lwm2m_queue_mode_request_received();
   if(depth < 0) {
     /* Not a LWM2M context */
     return COAP_HANDLER_STATUS_CONTINUE;
+  }
+
+  if(!request_from_server(request, response)) {
+    return COAP_HANDLER_STATUS_PROCESSED;
   }
 
   LOG_DBG("%s URL:'", get_method_as_string(coap_get_method_type(request)));
