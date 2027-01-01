@@ -320,7 +320,7 @@ insert_srh_header(void)
 {
   /* Implementation of RFC6554 */
   uint8_t path_len;
-  uint8_t ext_len;
+  uint16_t ext_len;
   uint8_t cmpri, cmpre; /* ComprI and ComprE fields of the RPL Source Routing Header */
   uint8_t *hop_ptr;
   uint8_t padding;
@@ -360,6 +360,13 @@ insert_srh_header(void)
     return 0;
   }
 
+  if(dest_node == root_node) {
+    /* The root is the destination itself. No source route is needed, and
+     * following the root's parent pointer is neither necessary nor safe. */
+    LOG_INFO("SRH destination is the root, skip SRH insertion\n");
+    return 1;
+  }
+
   if(!uip_sr_is_addr_reachable(NULL, &UIP_IP_BUF->destipaddr)) {
     LOG_ERR("SRH no path found to destination\n");
     return 0;
@@ -377,6 +384,10 @@ insert_srh_header(void)
   SRH or the RPL option (or both) */
 
   while(node != NULL && node != root_node) {
+    if((unsigned)path_len >= UIP_SR_LINK_NUM || path_len == UINT8_MAX) {
+      LOG_ERR("SRH path too long\n");
+      return 0;
+    }
 
     NETSTACK_ROUTING.get_sr_node_ipaddr(&node_addr, node);
 
@@ -391,6 +402,11 @@ insert_srh_header(void)
     path_len++;
   }
 
+  if(node != root_node) {
+    LOG_ERR("SRH path does not reach the root\n");
+    return 0;
+  }
+
   /* Extension header length: fixed headers + (n-1) * (16-ComprI) + (16-ComprE)*/
   ext_len = RPL_RH_LEN + RPL_SRH_LEN
       + (path_len - 1) * (16 - cmpre)
@@ -402,8 +418,16 @@ insert_srh_header(void)
   LOG_INFO("SRH path len: %u, ComprI %u, ComprE %u, ext len %u (padding %u)\n",
       path_len, cmpri, cmpre, ext_len, padding);
 
+  /* The routing header stores its length in 8-byte units in a single byte.
+   * Reject a path that would overflow either that field or the packet
+   * buffer instead of silently truncating ext_len. */
+  if(ext_len > UINT8_MAX) {
+    LOG_ERR("SRH extension header too long (%u bytes)\n", ext_len);
+    return 0;
+  }
+
   /* Check if there is enough space to store the extension header */
-  if(uip_len + ext_len > UIP_LINK_MTU) {
+  if(uip_len + ext_len > MIN(UIP_LINK_MTU, sizeof(uip_buf))) {
     LOG_ERR("packet too long: impossible to add source routing header (%u bytes)\n", ext_len);
     return 0;
   }
