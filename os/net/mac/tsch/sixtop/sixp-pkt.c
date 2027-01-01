@@ -340,6 +340,11 @@ sixp_pkt_set_num_cells(sixp_pkt_type_t type, sixp_pkt_code_t code,
     return -1;
   }
 
+  if(body_len < (offset + sizeof(num_cells))) {
+    LOG_ERR("6P-pkt: cannot set num_cells; body is too short\n");
+    return -1;
+  }
+
   memcpy(body + offset, &num_cells, sizeof(uint8_t));
 
   return 0;
@@ -421,6 +426,11 @@ sixp_pkt_get_reserved(sixp_pkt_type_t type, sixp_pkt_code_t code,
     LOG_ERR("6P-pkt: cannot get reserved; ");
     LOG_ERR_("packet [type=%u, code=%u] won't have Reserved\n",
              type, code.value);
+    return -1;
+  }
+
+  if(body_len < (offset + sizeof(*reserved))) {
+    LOG_ERR("6P-pkt: cannot get reserved; body is too short\n");
     return -1;
   }
 
@@ -836,6 +846,11 @@ sixp_pkt_set_total_num_cells(sixp_pkt_type_t type, sixp_pkt_code_t code,
     return -1;
   }
 
+  if(body_len < (offset + sizeof(total_num_cells))) {
+    LOG_ERR("6P-pkt: cannot set total_num_cells; body is too short\n");
+    return -1;
+  }
+
   /*
    * TotalNumCells for 6P Response is a 16-bit unsigned integer, little-endian.
    */
@@ -927,6 +942,13 @@ sixp_pkt_get_payload(sixp_pkt_type_t type, sixp_pkt_code_t code,
     return -1;
   }
 
+  if(body_len < offset) {
+    LOG_ERR("6P-pkt: cannot get payload [type=%u, code=%u], ",
+            type, code.value);
+    LOG_ERR_("body is too short\n");
+    return -1;
+  }
+
   if((body_len - offset) > buf_len) {
     LOG_ERR("6P-pkt: cannot get payload [type=%u, code=%u], ",
             type, code.value);
@@ -938,7 +960,7 @@ sixp_pkt_get_payload(sixp_pkt_type_t type, sixp_pkt_code_t code,
    * Copy the content in the Payload field as it is since 6P has no idea about
    * the internal structure of the field.
    */
-  memcpy(buf, body + offset, buf_len);
+  memcpy(buf, body + offset, body_len - offset);
 
   return 0;
 }
