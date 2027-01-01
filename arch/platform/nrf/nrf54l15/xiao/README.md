@@ -87,11 +87,14 @@ The Makefile will automatically:
 3. Flash via CMSIS-DAP
 4. Verify and reset the board
 
-**Flashing Tool Priority:**
-1. OpenOCD (recommended for XIAO - uses onboard CMSIS-DAP)
-2. JLinkExe (if external J-Link connected)
-3. nrfjprog (if J-Link tools installed)
-4. nrfutil (fallback)
+The XIAO is programmed with OpenOCD over its onboard CMSIS-DAP; `.upload`
+is the same target. Only the XIAO's own probe is used, so other CMSIS-DAP
+probes may stay attached. With several XIAOs attached, select one with
+`NRF_UPLOAD_SN=<serial number>` (the probe's USB serial number, listed by
+`tools/nrf/nrf-serials --usb-id 2886:0066`) or `PORT=<serial port>`, or
+program them all with the `.upload-all` target. `PORT` and `.upload-all`
+require nrfutil and jq. Without them, `.upload` does not check for
+several XIAOs and OpenOCD takes the first one it finds.
 
 ### Serial Console
 
@@ -216,9 +219,6 @@ with `MAKE_NET` as on other platforms (IPv6 by default).
 - **Check:** Board is powered on (LED should light up)
 - **Check:** No other program is using the USB port
 - **Try:** Unplug and replug the USB cable
-
-**Problem:** `JLinkExe` tries to flash but fails
-- **Solution:** The XIAO has CMSIS-DAP (not J-Link). Use OpenOCD or disable JLink in PATH temporarily
 
 ### Runtime Issues
 
