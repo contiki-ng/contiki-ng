@@ -39,6 +39,7 @@
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -168,8 +169,9 @@ next_real(lexer_t *lexer, const char *s)
 #if DB_FEATURE_FLOATS
   if(*end == '.') {
     /* Process a float value. */
+    errno = 0;
     float_value = strtof(s, &end);
-    if(float_value == 0 && s == end) {
+    if(s == end || (errno == ERANGE && isinf(float_value))) {
       return -1;
     }
     memcpy(lexer->value, &float_value, sizeof(float_value));
