@@ -884,24 +884,33 @@ connection_rx(ble_conn_param_t *param)
       }
     } else if(frame_type == BLE_DATA_PDU_LLID_DATA_MESSAGE) {
       packetbuf_clear();
-      memcpy(packetbuf_dataptr(), &rx_data[header_offset], len);
-      packetbuf_set_datalen(len);
-      rssi = out_buf->lastRssi;
-      ble_addr_to_eui64(sender_addr.u8, param->peer_address);
-      packetbuf_set_attr(PACKETBUF_ATTR_RSSI, rssi);
-      packetbuf_set_attr(PACKETBUF_ATTR_CHANNEL, channel);
-      packetbuf_set_addr(PACKETBUF_ADDR_RECEIVER, &linkaddr_node_addr);
-      packetbuf_set_addr(PACKETBUF_ADDR_SENDER, &sender_addr);
-      packetbuf_set_attr(PACKETBUF_ATTR_FRAME_TYPE, FRAME_BLE_RX_EVENT);
-      if((!more_data) || (len < CONN_BLE_BUFFER_SIZE)) {
-        NETSTACK_MAC.input();
+      if(len > packetbuf_remaininglen()) {
+        LOG_WARN("BLE-HAL: RX message too long (%u bytes)\n", (unsigned)len);
+      } else {
+        memcpy(packetbuf_dataptr(), &rx_data[header_offset], len);
+        packetbuf_set_datalen(len);
+        rssi = out_buf->lastRssi;
+        ble_addr_to_eui64(sender_addr.u8, param->peer_address);
+        packetbuf_set_attr(PACKETBUF_ATTR_RSSI, rssi);
+        packetbuf_set_attr(PACKETBUF_ATTR_CHANNEL, channel);
+        packetbuf_set_addr(PACKETBUF_ADDR_RECEIVER, &linkaddr_node_addr);
+        packetbuf_set_addr(PACKETBUF_ADDR_SENDER, &sender_addr);
+        packetbuf_set_attr(PACKETBUF_ATTR_FRAME_TYPE, FRAME_BLE_RX_EVENT);
+        if((!more_data) || (len < CONN_BLE_BUFFER_SIZE)) {
+          NETSTACK_MAC.input();
+        }
       }
     } else if(frame_type == BLE_DATA_PDU_LLID_DATA_FRAGMENT) {
-      memcpy(((uint8_t*)packetbuf_dataptr() + packetbuf_datalen()),
-             &rx_data[header_offset], len);
-      packetbuf_set_datalen(packetbuf_datalen() + len);
-      if((!more_data) || (len < CONN_BLE_BUFFER_SIZE)) {
-        NETSTACK_MAC.input();
+      if(len > packetbuf_remaininglen()) {
+        LOG_WARN("BLE-HAL: RX fragment does not fit in packetbuf (%u bytes)\n",
+                 (unsigned)len);
+      } else {
+        memcpy(((uint8_t*)packetbuf_dataptr() + packetbuf_datalen()),
+               &rx_data[header_offset], len);
+        packetbuf_set_datalen(packetbuf_datalen() + len);
+        if((!more_data) || (len < CONN_BLE_BUFFER_SIZE)) {
+          NETSTACK_MAC.input();
+        }
       }
     }
 
