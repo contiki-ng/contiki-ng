@@ -230,13 +230,13 @@ sixtop_input(void)
     return;
   }
 
-  /*
-   * We don't need to check the frame version nor frame type. The frame version
-   * is turned out to be 0b10 automatically if the frame has a IE list. The
-   * frame type is supposed to be DATA as mentioned above.
-   */
-  assert(frame.fcf.frame_version == FRAME802154_IEEE802154_2015);
-  assert(frame.fcf.frame_type == FRAME802154_DATAFRAME);
+  if(frame.fcf.frame_version != FRAME802154_IEEE802154_2015 ||
+     frame.fcf.frame_type != FRAME802154_DATAFRAME) {
+    LOG_WARN("6top: unexpected frame version/type %u/%u\n",
+             (unsigned)frame.fcf.frame_version,
+             (unsigned)frame.fcf.frame_type);
+    return;
+  }
   memset(&ies, 0, sizeof(ies));
   if(frame.fcf.ie_list_present &&
      frame802154e_parse_information_elements(payload_ptr,
