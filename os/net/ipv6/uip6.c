@@ -1199,7 +1199,8 @@ process_tcp_options(struct uip_conn *conn)
   }
 
   /* Parse the TCP MSS option, if present. */
-  for(unsigned c = 0; c < ((UIP_TCP_BUF->tcpoffset >> 4) - 5) << 2 ;) {
+  unsigned opt_len = ((UIP_TCP_BUF->tcpoffset >> 4) - 5) << 2;
+  for(unsigned c = 0; c < opt_len;) {
     if(UIP_IPTCPH_LEN + c >= UIP_BUFSIZE) {
       /* TCP option data out of bounds. */
       return;
@@ -1213,7 +1214,8 @@ process_tcp_options(struct uip_conn *conn)
       c++;
       break;
     case TCP_OPT_MSS:
-      if(UIP_IPTCPH_LEN + 3 + c >= UIP_BUFSIZE ||
+      if(c + 3 >= opt_len ||
+         UIP_IPTCPH_LEN + 3 + c >= UIP_BUFSIZE ||
          uip_buf[UIP_IPTCPH_LEN + 1 + c] != TCP_OPT_MSS_LEN) {
 	/* TCP option data out of bounds or invalid MSS option length. */
 	return;
@@ -1227,18 +1229,18 @@ process_tcp_options(struct uip_conn *conn)
       /* Stop processing options. */
       return;
     default:
-      if(UIP_IPTCPH_LEN + 1 + c >= UIP_BUFSIZE) {
+      if(c + 1 >= opt_len || UIP_IPTCPH_LEN + 1 + c >= UIP_BUFSIZE) {
 	/* TCP option data out of bounds. */
 	return;
       }
       /* All other options have a length field, so that we easily
 	 can skip past them. */
-      if(uip_buf[UIP_IPTCPH_LEN + 1 + c] == 0) {
-	/* If the length field is zero, the options are malformed
-	   and we don't process them further. */
-	return;
+      uint8_t opt_step = uip_buf[UIP_IPTCPH_LEN + 1 + c];
+      if(opt_step < 2U || opt_step > opt_len - c) {
+        /* Malformed TCP option length per RFC 9293 Sections 3.1-3.2. */
+        return;
       }
-      c += uip_buf[UIP_IPTCPH_LEN + 1 + c];
+      c += opt_step;
       break;
     }
   }
@@ -1942,11 +1944,28 @@ uip_process(uint8_t flag)
   /* TCP input processing. */
   tcp_input:
 
-  uip_remove_ext_hdr();
+  if(!uip_remove_ext_hdr()) {
+    goto drop;
+  }
 
   UIP_STAT(++uip_stat.tcp.recv);
   LOG_INFO("Receiving TCP packet\n");
   /* Start of TCP input header processing code. */
+
+  if(uip_len < UIP_IPTCPH_LEN) {
+    UIP_STAT(++uip_stat.tcp.drop);
+    LOG_WARN("tcp: packet shorter than TCP header (%u bytes)\n",
+             (unsigned)uip_len);
+    goto drop;
+  }
+
+  c = (UIP_TCP_BUF->tcpoffset >> 4) << 2;
+  if(c < UIP_TCPH_LEN || uip_len < c + UIP_IPH_LEN) {
+    UIP_STAT(++uip_stat.tcp.drop);
+    LOG_WARN("Dropping TCP packet with invalid data offset (%u bytes)\n",
+             (unsigned)c);
+    goto drop;
+  }
 
   if(uip_tcpchksum() != 0xffff) {   /* Compute and check the TCP
                                        checksum. */
@@ -2158,10 +2177,10 @@ uip_process(uint8_t flag)
      any data to us. */
   c = (UIP_TCP_BUF->tcpoffset >> 4) << 2;
 
-  /* Check that the indicated length of the TCP header is not too large
-     for the total packet length. */
-  if(uip_len < c + UIP_IPH_LEN) {
-    LOG_WARN("Dropping TCP packet with too large data offset (%u bytes)\n",
+  /* Check that the indicated length of the TCP header is valid for
+     the total packet length. */
+  if(c < UIP_TCPH_LEN || uip_len < c + UIP_IPH_LEN) {
+    LOG_WARN("Dropping TCP packet with invalid data offset (%u bytes)\n",
              (unsigned)c);
     goto drop;
   }
