@@ -41,6 +41,9 @@
 
 #define WATCHDOG_CONF_ENABLE 0
 
+/* Report a fault with its registers, also one of the normal world. */
+#define NRF_CONF_HARDFAULT_HANDLER_EXTENDED 1
+
 #define STACK_CHECK_CONF_ENABLED 0
 
 #define NRF_CLOCK_CONF_RTC_INSTANCE 1
