@@ -51,8 +51,11 @@ ringbuf_put(struct ringbuf *r, uint8_t c)
      ringbuf_get() function. To avoid this, access to ->get_ptr must
      be atomic. We use an uint8_t type, which makes access atomic on
      most platforms, but C does not guarantee this.
+
+     ->get_ptr is read with CC_ACCESS_NOW so that a caller waiting in a
+     loop sees the other side's updates.
   */
-  if(((r->put_ptr - r->get_ptr) & r->mask) == r->mask) {
+  if(((r->put_ptr - CC_ACCESS_NOW(uint8_t, r->get_ptr)) & r->mask) == r->mask) {
     return 0;
   }
   /*
@@ -81,8 +84,11 @@ ringbuf_get(struct ringbuf *r)
      ringbuf_put() function. To avoid this, access to ->get_ptr must
      be atomic. We use an uint8_t type, which makes access atomic on
      most platforms, but C does not guarantee this.
+
+     ->put_ptr is read with CC_ACCESS_NOW so that a caller waiting in a
+     loop sees the other side's updates.
   */
-  if(((r->put_ptr - r->get_ptr) & r->mask) != 0) {
+  if(((CC_ACCESS_NOW(uint8_t, r->put_ptr) - r->get_ptr) & r->mask) != 0) {
     /*
      * CC_ACCESS_NOW is used because the compiler is allowed to reorder
      * the access to non-volatile variables.

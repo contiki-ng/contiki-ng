@@ -68,7 +68,11 @@ PROCESS_THREAD(ctimer_process, ev, data)
   while(1) {
     PROCESS_YIELD_UNTIL(ev == PROCESS_EVENT_TIMER);
     for(c = list_head(ctimer_list); c != NULL; c = c->next) {
-      if(&c->etimer == data) {
+      /*
+       * A ctimer set again after this event was posted is no longer
+       * expired; its callback must wait for the new expiration time.
+       */
+      if(&c->etimer == data && etimer_expired(&c->etimer)) {
         list_remove(ctimer_list, c);
         PROCESS_CONTEXT_BEGIN(c->p);
         if(c->f != NULL) {

@@ -206,6 +206,11 @@ void
 etimer_adjust(struct etimer *et, int timediff)
 {
   et->timer.start += timediff;
+  /*
+   * The new expiration time may already have passed, which
+   * update_time() does not handle, so let the etimer process check.
+   */
+  etimer_request_poll();
   update_time();
 }
 /*---------------------------------------------------------------------------*/
