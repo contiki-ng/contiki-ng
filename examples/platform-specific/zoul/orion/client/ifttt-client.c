@@ -81,6 +81,7 @@ callback(struct http_socket *s, void *ptr,
          const uint8_t *data, uint16_t datalen)
 {
   uint8_t i;
+  uint16_t copylen;
 
   if(e == HTTP_SOCKET_ERR) {
     printf("HTTP socket error\n");
@@ -106,8 +107,13 @@ callback(struct http_socket *s, void *ptr,
     }
 
   } else if(e == HTTP_SOCKET_DATA) {
-    strcat(data_received, (const char *)data);
-    bytes_received += datalen;
+    copylen = datalen;
+    if(copylen > sizeof(data_received) - 1 - bytes_received) {
+      copylen = sizeof(data_received) - 1 - bytes_received;
+    }
+    memcpy(data_received + bytes_received, data, copylen);
+    bytes_received += copylen;
+    data_received[bytes_received] = '\0';
     printf("HTTP socket received %d bytes of data\n", datalen);
   }
 }
