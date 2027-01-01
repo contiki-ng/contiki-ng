@@ -276,11 +276,13 @@ add_req_input(const uint8_t *body, uint16_t body_len, const linkaddr_t *peer_add
       if(tsch_schedule_get_link_by_offsets(slotframe,
                                            cell.timeslot_offset,
                                            cell.channel_offset) == NULL) {
-        sixp_pkt_set_cell_list(SIXP_PKT_TYPE_RESPONSE,
-                               (sixp_pkt_code_t)(uint8_t)SIXP_PKT_RC_SUCCESS,
-                               (uint8_t *)&cell, sizeof(cell),
-                               feasible_link,
-                               res_storage, sizeof(res_storage));
+        if(sixp_pkt_set_cell_list(SIXP_PKT_TYPE_RESPONSE,
+                                  (sixp_pkt_code_t)(uint8_t)SIXP_PKT_RC_SUCCESS,
+                                  (uint8_t *)&cell, sizeof(cell),
+                                  feasible_link,
+                                  res_storage, sizeof(res_storage)) != 0) {
+          break;
+        }
         res_len += sizeof(cell);
         feasible_link++;
       }
@@ -350,12 +352,15 @@ delete_req_input(const uint8_t *body, uint16_t body_len,
       if(tsch_schedule_get_link_by_offsets(slotframe,
                                            cell.timeslot_offset,
                                            cell.channel_offset) != NULL) {
-        sixp_pkt_set_cell_list(SIXP_PKT_TYPE_RESPONSE,
-                               (sixp_pkt_code_t)(uint8_t)SIXP_PKT_RC_SUCCESS,
-                               (uint8_t *)&cell, sizeof(cell),
-                               removed_link,
-                               res_storage, sizeof(res_storage));
+        if(sixp_pkt_set_cell_list(SIXP_PKT_TYPE_RESPONSE,
+                                  (sixp_pkt_code_t)(uint8_t)SIXP_PKT_RC_SUCCESS,
+                                  (uint8_t *)&cell, sizeof(cell),
+                                  removed_link,
+                                  res_storage, sizeof(res_storage)) != 0) {
+          break;
+        }
         res_len += sizeof(cell);
+        removed_link++;
       }
     }
   }
