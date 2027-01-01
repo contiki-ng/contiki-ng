@@ -83,8 +83,12 @@ tcpip_handler(void)
 {
   char data[UDP_LEN_MAX];
   if(uip_newdata()) {
-    strncpy(data, uip_appdata, uip_datalen());
-    data[uip_datalen()] = '\0';
+    uint16_t len = uip_datalen();
+    if(len >= sizeof(data)) {
+      len = sizeof(data) - 1;
+    }
+    memcpy(data, uip_appdata, len);
+    data[len] = '\0';
     printf("rec. message: <%s>\n", data);
   }
 }
