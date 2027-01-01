@@ -339,8 +339,10 @@ dio_input(void)
          * Reject these before they are copied into the instance. A
          * MinHopRankIncrease of zero would divide by zero in DAG_RANK().
          */
-        if(dio.dag_min_hoprankinc == 0) {
-          LOG_WARN("dio_input: MinHopRankIncrease is 0, discard\n");
+        if(dio.dag_min_hoprankinc == 0 ||
+           dio.dag_min_hoprankinc >= RPL_INFINITE_RANK) {
+          LOG_WARN("dio_input: MinHopRankIncrease %u is out of range, discard\n",
+                   (unsigned)dio.dag_min_hoprankinc);
           goto discard;
         }
 
