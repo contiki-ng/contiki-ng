@@ -43,10 +43,11 @@ ifeq ($(HOST_OS),Darwin)
       BSL_FILETYPE = -I
       MOTES = $(shell $(MOTELIST) -b z1 -c 2>&- | \
               cut -f 2 -d ,)
-      # Only accept a purely numeric serial number: with no mote attached
-      # the motelist output can be a message whose last characters are not
-      # a number, and they would end up in CFLAGS and break the build.
-      REFNUM = $(shell $(MOTELIST) -c 2>&- | \
+      CMOTES=$(MOTES)
+      # Ignore anything that is not a number, such as an error message or
+      # a port name without a serial number (e.g. SLAB_USBtoUART), since it
+      # would end up in CFLAGS and break the build.
+      REFNUM := $(shell $(MOTELIST) -c 2>&- | \
                cut -f 1 -d , | tail -c5 | sed 's/^0*//' | grep -E '^[0-9]+$$')
       ifneq (,$(REFNUM))
         CFLAGS += -DSERIALNUM=$(REFNUM)
@@ -64,7 +65,7 @@ else
               cut -f 2 -d , | \
               perl -ne 'print $$1 . " " if(m-(/dev/\w+)-);')
       CMOTES=$(MOTES)
-      REFNUM = $(shell $(MOTELIST) -c 2>&- | \
+      REFNUM := $(shell $(MOTELIST) -c 2>&- | \
                cut -f 1 -d , | tail -c5 | sed 's/^0*//' | grep -E '^[0-9]+$$')
       ifneq (,$(REFNUM))
         CFLAGS += -DSERIALNUM=$(REFNUM)
@@ -82,7 +83,7 @@ z1-motes:
 ifdef MOTE
 %.upload: %.ihex
 	cp $< $(IHEXFILE)
-	$(MAKE) z1-u.$(subst /,-,$(word $(MOTE), $(MOTES)))
+	$(MAKE) z1-u.$(subst /,@,$(word $(MOTE), $(MOTES)))
 else # MOTE
 %.upload: %.ihex
 	cp $< $(IHEXFILE)
@@ -93,25 +94,27 @@ endif # MOTE
 z1-upload: z1-reset
 	$(MAKE) -j $(NUMPAR) z1-upload-sequence
 
-z1-upload-sequence:	$(foreach PORT, $(MOTES), z1-u.$(subst /,-,$(PORT)))
+z1-upload-sequence:	$(foreach PORT, $(MOTES), z1-u.$(subst /,@,$(PORT)))
 	@echo Done
 
 z1-reset:
 	$(MAKE) -k -j $(NUMPAR) z1-reset-sequence
 
-z1-reset-sequence:	$(foreach PORT, $(MOTES), z1-r.$(subst /,-,$(PORT)))
+z1-reset-sequence:	$(foreach PORT, $(MOTES), z1-r.$(subst /,@,$(PORT)))
 	@echo Done
 
+# The port is part of the target name, with "/" replaced by "@" since port
+# names can contain "-" and "_".
 z1-u.%:
-	@echo +++++ Erasing $(subst -,/,$*); \
-	$(BSL) -c $(subst -,/,$*) -e && sleep 2 ; \
-	echo +++++ Programming $(subst -,/,$*) ; \
-	$(BSL) -c $(subst -,/,$*) $(BSL_FILETYPE) -p $(IHEXFILE) && sleep 2 ; \
-	echo +++++ Resetting $(subst -,/,$*) ; \
-	$(BSL) -c $(subst -,/,$*) -r
+	@echo +++++ Erasing $(subst @,/,$*); \
+	$(BSL) -c $(subst @,/,$*) -e && sleep 2 ; \
+	echo +++++ Programming $(subst @,/,$*) ; \
+	$(BSL) -c $(subst @,/,$*) $(BSL_FILETYPE) -p $(IHEXFILE) && sleep 2 ; \
+	echo +++++ Resetting $(subst @,/,$*) ; \
+	$(BSL) -c $(subst @,/,$*) -r
 
 z1-r.%:
-	$(BSL) -c $(subst -,/,$*) -r
+	$(BSL) -c $(subst @,/,$*) -r
 
 sizeplot:
 	msp430-size $(OBJECTDIR)/*.o | $(CONTIKI_NG_TOOLS_DIR)/sky/check-size > size-data
