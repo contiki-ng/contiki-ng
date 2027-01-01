@@ -898,24 +898,30 @@ static uint32_t uip_id; /* For every packet that is to be fragmented, the source
 #define IP_MF   0x0001
 
 static uint16_t
-uip_reass(uint8_t *prev_proto_ptr)
+uip_reass(struct uip_frag_hdr *frag_hdr, uint8_t *prev_proto_ptr)
 {
   uint16_t offset=0;
   uint16_t len;
   uint16_t i;
-  struct uip_frag_hdr *frag_buf = (struct uip_frag_hdr *)UIP_IP_PAYLOAD(uip_ext_len);
+  /* Length of the IPv6 header and unfragmentable extension headers that
+     precede the Fragment header. */
+  uint16_t header_len = UIP_IPH_LEN + ((uint8_t *)frag_hdr - UIP_IP_PAYLOAD(0));
+
+  if(uip_len < header_len + UIP_FRAGH_LEN) {
+    return 0;
+  }
 
   /* If ip_reasstmr is zero, no packet is present in the buffer */
   /* We first write the unfragmentable part of IP header into the reassembly
      buffer. The reset the other reassembly variables. */
   if(uip_reass_on == 0) {
     LOG_INFO("Starting reassembly\n");
-    memcpy(FBUF, UIP_IP_BUF, uip_ext_len + UIP_IPH_LEN);
+    memcpy(FBUF, UIP_IP_BUF, header_len);
     /* temporary in case we do not receive the fragment with offset 0 first */
     etimer_set(&uip_reass_timer, UIP_REASS_MAXAGE*CLOCK_SECOND);
     uip_reass_on = 1;
     uip_reassflags = 0;
-    uip_id = frag_buf->id;
+    uip_id = frag_hdr->id;
     /* Clear the bitmap. */
     memset(uip_reassbitmap, 0, sizeof(uip_reassbitmap));
   }
@@ -926,9 +932,9 @@ uip_reass(uint8_t *prev_proto_ptr)
    */
   if(uip_ipaddr_cmp(&FBUF->srcipaddr, &UIP_IP_BUF->srcipaddr) &&
      uip_ipaddr_cmp(&FBUF->destipaddr, &UIP_IP_BUF->destipaddr) &&
-     frag_buf->id == uip_id) {
-    len = uip_len - uip_ext_len - UIP_IPH_LEN - UIP_FRAGH_LEN;
-    offset = (uip_ntohs(frag_buf->offsetresmore) & 0xfff8);
+     frag_hdr->id == uip_id) {
+    len = uip_len - header_len - UIP_FRAGH_LEN;
+    offset = (uip_ntohs(frag_hdr->offsetresmore) & 0xfff8);
     /* in byte, originaly in multiple of 8 bytes*/
     LOG_INFO("len %d\n", len);
     LOG_INFO("offset %d\n", offset);
@@ -939,8 +945,8 @@ uip_reass(uint8_t *prev_proto_ptr)
        * Part is obtained from the Next Header field of the first
        * fragment's Fragment header.
        */
-      *prev_proto_ptr = frag_buf->next;
-      memcpy(FBUF, UIP_IP_BUF, uip_ext_len + UIP_IPH_LEN);
+      *prev_proto_ptr = frag_hdr->next;
+      memcpy(FBUF, UIP_IP_BUF, header_len);
       LOG_INFO("src ");
       LOG_INFO_6ADDR(&FBUF->srcipaddr);
       LOG_INFO_("dest ");
@@ -951,13 +957,9 @@ uip_reass(uint8_t *prev_proto_ptr)
 
     /* If the offset or the offset + fragment length overflows the
        reassembly buffer, we discard the entire packet. The fragment is
-       copied to FBUF + UIP_IPH_LEN + uip_ext_len + offset, so the
-       unfragmentable part (UIP_IPH_LEN + uip_ext_len) must be included in
-       the bound; otherwise a fragment with offset + len close to
-       UIP_REASS_BUFSIZE would write up to UIP_IPH_LEN + uip_ext_len bytes
-       past the end of uip_reassbuf[]. */
+       copied to FBUF + header_len + offset. */
     if(offset > UIP_REASS_BUFSIZE ||
-       UIP_IPH_LEN + uip_ext_len + offset + len > UIP_REASS_BUFSIZE) {
+       header_len + offset + len > UIP_REASS_BUFSIZE) {
       uip_reass_on = 0;
       etimer_stop(&uip_reass_timer);
       return 0;
@@ -965,7 +967,7 @@ uip_reass(uint8_t *prev_proto_ptr)
 
     /* If this fragment has the More Fragments flag set to zero, it is the
        last fragment*/
-    if((uip_ntohs(frag_buf->offsetresmore) & IP_MF) == 0) {
+    if((uip_ntohs(frag_hdr->offsetresmore) & IP_MF) == 0) {
       uip_reassflags |= UIP_REASS_FLAG_LASTFRAG;
       /*calculate the size of the entire packet*/
       uip_reasslen = offset + len;
@@ -988,8 +990,8 @@ uip_reass(uint8_t *prev_proto_ptr)
 
     /* Copy the fragment into the reassembly buffer, at the right
        offset. */
-    memcpy((uint8_t *)FBUF + UIP_IPH_LEN + uip_ext_len + offset,
-           (uint8_t *)frag_buf + UIP_FRAGH_LEN, len);
+    memcpy((uint8_t *)FBUF + header_len + offset,
+           (uint8_t *)frag_hdr + UIP_FRAGH_LEN, len);
 
     /* Update the bitmap. */
     if(offset >> 6 == (offset + len) >> 6) {
@@ -1033,9 +1035,10 @@ uip_reass(uint8_t *prev_proto_ptr)
       uip_reass_on = 0;
       etimer_stop(&uip_reass_timer);
 
-      uip_reasslen += UIP_IPH_LEN + uip_ext_len;
+      uip_reasslen += header_len;
       memcpy(UIP_IP_BUF, FBUF, uip_reasslen);
       uipbuf_set_len_field(UIP_IP_BUF, uip_reasslen - UIP_IPH_LEN);
+      uip_ext_len = header_len - UIP_IPH_LEN;
       LOG_INFO("reassembled packet %d (%d)\n", uip_reasslen, uipbuf_get_len_field(UIP_IP_BUF));
 
       return uip_reasslen;
@@ -1277,6 +1280,9 @@ uip_process(uint8_t flag)
   uint8_t protocol;
   uint8_t *next_header;
   struct uip_ext_hdr *ext_ptr;
+#if UIP_CONF_IPV6_REASSEMBLY
+  uint8_t *prev_proto_ptr;
+#endif /* UIP_CONF_IPV6_REASSEMBLY */
 #if UIP_TCP
   int c;
   register struct uip_conn *uip_connr = uip_conn;
@@ -1603,9 +1609,11 @@ uip_process(uint8_t flag)
 
   /* IPv6 extension header processing: loop until reaching upper-layer protocol */
   uip_ext_bitmap = 0;
-  for(next_header = uipbuf_get_next_header(uip_buf, uip_len, &protocol, true);
-      next_header != NULL && uip_is_proto_ext_hdr(protocol);
-      next_header = uipbuf_get_next_header(next_header, uip_len - (next_header - uip_buf), &protocol, false)) {
+  next_header = uipbuf_get_next_header(uip_buf, uip_len, &protocol, true);
+#if UIP_CONF_IPV6_REASSEMBLY
+  prev_proto_ptr = &UIP_IP_BUF->proto;
+#endif /* UIP_CONF_IPV6_REASSEMBLY */
+  while(next_header != NULL && uip_is_proto_ext_hdr(protocol)) {
 
     ext_ptr = (struct uip_ext_hdr *)next_header;
     switch(protocol) {
@@ -1713,7 +1721,7 @@ uip_process(uint8_t flag)
       /* Fragmentation header:call the reassembly function, then leave */
 #if UIP_CONF_IPV6_REASSEMBLY
       LOG_INFO("Processing fragmentation header\n");
-      uip_len = uip_reass(&ext_ptr->next);
+      uip_len = uip_reass((struct uip_frag_hdr *)ext_ptr, prev_proto_ptr);
       if(uip_len == 0) {
         goto drop;
       }
@@ -1721,11 +1729,19 @@ uip_process(uint8_t flag)
         /* we are not done with reassembly, this is an error message */
         goto send;
       }
-      /* packet is reassembled. Restart the parsing of the reassembled pkt */
+      /* The packet is reassembled. Continue with the headers that follow
+         the Fragment header. */
       LOG_INFO("Processing reassembled packet\n");
       uip_ext_bitmap = 0;
-      next_header = uipbuf_get_next_header(uip_buf, uip_len, &protocol, true);
-      break;
+      protocol = *prev_proto_ptr;
+      next_header = UIP_IP_PAYLOAD(uip_ext_len);
+      last_header = uipbuf_get_last_header(uip_buf, uip_len, &uip_last_proto);
+      if(last_header == NULL) {
+        LOG_ERR("invalid extension header chain\n");
+        goto drop;
+      }
+      uip_ext_len = last_header - UIP_IP_PAYLOAD(0);
+      continue;
 #else /* UIP_CONF_IPV6_REASSEMBLY */
       UIP_STAT(++uip_stat.ip.drop);
       UIP_STAT(++uip_stat.ip.fragerr);
@@ -1737,6 +1753,12 @@ uip_process(uint8_t flag)
     default:
       goto bad_hdr;
     }
+#if UIP_CONF_IPV6_REASSEMBLY
+    prev_proto_ptr = &ext_ptr->next;
+#endif /* UIP_CONF_IPV6_REASSEMBLY */
+    next_header = uipbuf_get_next_header(next_header,
+                                         uip_len - (next_header - uip_buf),
+                                         &protocol, false);
   }
 
   /* Process upper-layer input */
