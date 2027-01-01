@@ -292,17 +292,18 @@ write_string(lwm2m_context_t *ctx, uint8_t *outbuf, size_t outlen,
   }
   len += res;
   for (i = 0; i < stringlen && len < outlen; ++i) {
+    uint8_t c = (uint8_t)value[i];
+
     /* Escape special characters */
-    /* TODO: Handle UTF-8 strings */
-    if(value[i] < '\x20') {
-      LOG_DBG_("\\x%x", value[i]);
-      res = snprintf((char *)&outbuf[len], outlen - len, "\\x%x", value[i]);
+    if(c < 0x20) {
+      LOG_DBG_("\\u%04x", c);
+      res = snprintf((char *)&outbuf[len], outlen - len, "\\u%04x", c);
       if((res < 0) || (res >= (outlen - len))) {
         return 0;
       }
       len += res;
       continue;
-    } else if(value[i] == '"' || value[i] == '\\') {
+    } else if(c == '"' || c == '\\') {
       LOG_DBG_("\\");
       outbuf[len] = '\\';
       ++len;
@@ -310,8 +311,8 @@ write_string(lwm2m_context_t *ctx, uint8_t *outbuf, size_t outlen,
         return 0;
       }
     }
-    LOG_DBG_("%c", value[i]);
-    outbuf[len] = value[i];
+    LOG_DBG_("%c", c);
+    outbuf[len] = c;
     ++len;
     if(len >= outlen) {
       return 0;
