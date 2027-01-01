@@ -84,6 +84,9 @@ coap_new_transaction(uint16_t mid, const coap_endpoint_t *endpoint)
   if(t) {
     t->mid = mid;
     t->retrans_counter = 0;
+    /* A reused slot must not keep the response handler of its last user. */
+    t->callback = NULL;
+    t->callback_data = NULL;
 
     /* save client address */
     coap_endpoint_copy(&t->endpoint, endpoint);
