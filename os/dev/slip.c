@@ -136,7 +136,7 @@ slip_poll_handler(uint8_t *outbuf, uint16_t blen)
       uint16_t i;
       len = 0;
       for(i = begin; i < pkt_end; ++i) {
-        if(len > blen) {
+        if(len >= blen) {
           len = 0;
           break;
         }
@@ -160,7 +160,7 @@ slip_poll_handler(uint8_t *outbuf, uint16_t blen)
       uint16_t i;
       len = 0;
       for(i = begin; i < RX_BUFSIZE; ++i) {
-        if(len > blen) {
+        if(len >= blen) {
           len = 0;
           break;
         }
@@ -181,7 +181,7 @@ slip_poll_handler(uint8_t *outbuf, uint16_t blen)
         }
       }
       for(i = 0; i < pkt_end; ++i) {
-        if(len > blen) {
+        if(len >= blen) {
           len = 0;
           break;
         }
