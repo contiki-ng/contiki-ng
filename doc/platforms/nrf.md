@@ -43,7 +43,9 @@ If you use the docker image or the vagrant image, this will be pre-installed for
 
 * GNU make
 
-* nrfutil for programming the nRF5340 DK, nRF52840 DK and nRF52840 Dongle
+* nrfutil for programming the nRF5340 DK, nRF52840 DK, nRF54L15 DK and nRF52840 Dongle
+
+* OpenOCD 0.12.0 or newer for programming the XIAO nRF54L15
 
 nrfutil (the Rust-based binary, which replaces the end-of-life nrfjprog and
 the deprecated Python nrfutil from PyPI) can be downloaded from:
@@ -291,14 +293,23 @@ building or the link fails with missing networking symbols:
 
     git submodule update --init --recursive
 
-**Flashing.** Unlike the nRF5340/nRF52840 DKs (which use nrfjprog/J-Link), the
-two nRF54L15 boards are flashed with the `.flash` target:
+**Flashing.** Both boards are programmed with the `.upload` target; `.flash`
+is an alias.
 
+* `nrf54l15/dk` — over its onboard SEGGER J-Link with nrfutil, like the other
+  DKs: `NRF_UPLOAD_SN`, `PORT`, `NRF_RECOVER=1` and `.upload-all` work as
+  described above. Only the RRAM ranges the image touches are erased; the UICR
+  is left alone, so a board with a UICR or protection settings from another
+  firmware needs `NRF_RECOVER=1` once. nrfutil is required: the fallback to
+  `JLinkExe` and `nrfjprog` is gone. The earlier `NRFUTIL_SERIAL` still
+  works, as an alias for `NRF_UPLOAD_SN`.
 * `nrf54l15/xiao` — over its onboard CMSIS-DAP using **stock OpenOCD 0.12.0+**.
   No nRF54L15-specific OpenOCD flash driver is required: the board config writes
   RRAM with `load_image` and never invokes an OpenOCD flash driver. The
-  board-specific `openocd.cfg` is selected automatically by the Makefile.
-* `nrf54l15/dk` — over its onboard SEGGER J-Link.
+  board-specific `openocd.cfg` is selected automatically by the Makefile and
+  accepts only the XIAO's own probe. With several XIAOs attached,
+  `NRF_UPLOAD_SN` (the probe's USB serial number) selects one; otherwise
+  OpenOCD takes the first. `NRF_RECOVER` does not apply.
 
 **Persistent storage.** Build with `MAKE_WITH_XMEM=1` to get the xmem API
 (`os/dev/xmem.h`) over a region of the internal RRAM, so that storage such as
