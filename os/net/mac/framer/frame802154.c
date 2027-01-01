@@ -148,8 +148,12 @@ frame802154_has_panid(frame802154_fcf_t *fcf, int *has_src_pan_id, int *has_dest
 
   if(fcf->frame_version == FRAME802154_IEEE802154_2015) {
     if(fcf->frame_type == FRAME802154_MPFRAME) {
-      *has_src_pan_id = 0;
-      *has_dest_pan_id = !fcf->panid_compression;
+      if(has_src_pan_id != NULL) {
+        *has_src_pan_id = 0;
+      }
+      if(has_dest_pan_id != NULL) {
+        *has_dest_pan_id = !fcf->panid_compression;
+      }
       return;
     }
 
