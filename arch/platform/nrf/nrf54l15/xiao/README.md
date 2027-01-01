@@ -26,10 +26,10 @@ The Seeed Studio XIAO nRF54L15 is a compact development board featuring the Nord
 - OpenOCD flashing via CMSIS-DAP
 - 802.15.4 radio via Nordic `nrf_802154` driver (CSMA, ACKs)
 - IPv6 networking stack (RPL + UDP examples)
+- Watchdog (WDT30)
 
 ### ⏳ Pending Features:
 - Low-power modes
-- Watchdog integration
 - Temperature sensor
 
 ## Quick Start
@@ -237,7 +237,7 @@ with `MAKE_NET` as on other platforms (IPv6 by default).
 1. **No Low-Power:** Low-power modes not tested/optimized
 2. **OpenOCD for flashing:** The XIAO has no J-Link, so flashing goes through
    its onboard CMSIS-DAP via OpenOCD (stock 0.12.0+) rather than nrfjprog
-3. **No Watchdog/Temperature Sensor:** Integration pending
+3. **No Temperature Sensor:** Integration pending
 
 ## Development Roadmap
 
@@ -266,7 +266,7 @@ with `MAKE_NET` as on other platforms (IPv6 by default).
 - [ ] Battery operation validation
 
 ### Phase 5: Additional Features
-- [ ] Watchdog driver
+- [x] Watchdog driver
 - [ ] Temperature sensor
 - [ ] ADC support
 - [ ] Additional examples

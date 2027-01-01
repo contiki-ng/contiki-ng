@@ -33,11 +33,6 @@
 #define LOG_CONF_LEVEL_RADIO LOG_LEVEL_NONE
 #endif
 
-/* Disable watchdog until properly tested on nRF54L15 */
-#ifndef WATCHDOG_CONF_ENABLE
-#define WATCHDOG_CONF_ENABLE 0
-#endif
-
 /*
  * Enable the instruction cache at boot. The SoC executes from wait-stated
  * RRAM, so code-fetch-bound work runs several times slower uncached.
