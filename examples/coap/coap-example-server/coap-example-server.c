@@ -41,6 +41,7 @@
 #include <string.h>
 #include "contiki.h"
 #include "coap-engine.h"
+#include "dev/leds.h"
 
 #if PLATFORM_SUPPORTS_BUTTON_HAL
 #include "dev/button-hal.h"
@@ -65,7 +66,7 @@ extern coap_resource_t
   res_event,
   res_sub,
   res_b1_sep_b2;
-#if PLATFORM_HAS_LEDS
+#if PLATFORM_HAS_LEDS || LEDS_COUNT
 extern coap_resource_t res_leds, res_toggle;
 #endif
 #if PLATFORM_HAS_LIGHT
@@ -107,7 +108,7 @@ PROCESS_THREAD(er_example_server, ev, data)
 #endif /* PLATFORM_HAS_BUTTON */
   coap_activate_resource(&res_sub, "test/sub");
   coap_activate_resource(&res_b1_sep_b2, "test/b1sepb2");
-#if PLATFORM_HAS_LEDS
+#if PLATFORM_HAS_LEDS || LEDS_COUNT
 /*  coap_activate_resource(&res_leds, "actuators/leds"); */
   coap_activate_resource(&res_toggle, "actuators/toggle");
 #endif
