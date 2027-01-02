@@ -112,7 +112,7 @@ LIST(session_info_list);
 
 /* Shared by all sessions, used by only one at a time in the FSM */
 static char query_data[64]; /* allocate some data for queries and updates */
-static uint8_t rd_data[128]; /* allocate some data for the RD */
+static uint8_t rd_data[COAP_MAX_CHUNK_SIZE]; /* allocate some data for the RD */
 
 static coap_timer_t rd_timer; /* Timer to tick the FSM periodically */
 static char default_ep[20];
