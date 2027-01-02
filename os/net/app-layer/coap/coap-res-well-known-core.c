@@ -60,12 +60,16 @@
 #define ADD_STRING_IF_POSSIBLE(string, op) \
   tmplen = strlen(string); \
   if(strpos + tmplen > *offset) { \
-    bufpos += snprintf((char *)buffer + bufpos, \
-                       preferred_size - bufpos + 1, \
-                       "%s", \
-                       string \
-                       + (*offset - (int32_t)strpos > 0 ? \
-                          *offset - (int32_t)strpos : 0)); \
+    int written = snprintf((char *)buffer + bufpos, \
+                           preferred_size - bufpos + 1, \
+                           "%s", \
+                           string \
+                           + (*offset - (int32_t)strpos > 0 ? \
+                              *offset - (int32_t)strpos : 0)); \
+    if(written < 0) { \
+      break; \
+    } \
+    bufpos += (size_t)written; \
     if(bufpos op preferred_size) { \
       LOG_DBG("BREAK at %s (%p)\n", string, resource);      \
       break; \
@@ -242,6 +246,9 @@ well_known_core_get_handler(coap_message_t *request, coap_message_t *response,
   }
 
   if(bufpos > 0) {
+    if(bufpos > preferred_size) {
+      bufpos = preferred_size;
+    }
     LOG_DBG("BUF %zu: ", bufpos);
     LOG_DBG_COAP_STRING((char *)buffer, bufpos);
     LOG_DBG_("\n");
