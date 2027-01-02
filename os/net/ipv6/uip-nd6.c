@@ -952,6 +952,11 @@ ra_input(void)
       }
 
       nd6_opt_prefix_info = (uip_nd6_opt_prefix_info *)ND6_OPT_HDR_BUF(nd6_opt_offset);
+      if(nd6_opt_prefix_info->preflen > sizeof(uip_ipaddr_t) * 8) {
+        LOG_ERR("PREFIX_INFO option has invalid prefix length %u\n",
+                (unsigned)nd6_opt_prefix_info->preflen);
+        goto discard;
+      }
       if((uip_ntohl(nd6_opt_prefix_info->validlt) >=
           uip_ntohl(nd6_opt_prefix_info->preferredlt))
          && (!uip_is_addr_linklocal(&nd6_opt_prefix_info->prefix))) {
