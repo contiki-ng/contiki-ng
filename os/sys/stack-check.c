@@ -111,12 +111,12 @@ stack_check_get_usage(void)
   /* Skip the bytes used after heap; it's 1 byte by default for _stack,
    * more than that means dynamic memory allocation is used somewhere.
    */
-  while(*p != STACK_FILL && p < (uint8_t *)GET_STACK_ORIGIN()) {
+  while(p < (uint8_t *)GET_STACK_ORIGIN() && *p != STACK_FILL) {
     p++;
   }
 
   /* Skip memory-region reserved for the stack not used yet by the program */
-  while(*p == STACK_FILL && p < (uint8_t *)GET_STACK_ORIGIN()) {
+  while(p < (uint8_t *)GET_STACK_ORIGIN() && *p == STACK_FILL) {
     p++;
   }
 
