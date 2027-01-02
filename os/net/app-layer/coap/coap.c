@@ -212,34 +212,44 @@ coap_serialize_array_option(unsigned int number, unsigned int current_number,
   LOG_DBG_("]\n");
 
   if(split_char != '\0') {
-    int j;
-    uint8_t *part_start = array;
-    uint8_t *part_end = NULL;
+    size_t j;
+    size_t part_start = 0;
     size_t temp_length;
 
-    for(j = 0; j <= length + 1; ++j) {
-      LOG_DBG("STEP %u/%zu (%c)\n", j, length, array[j]);
-      if(array[j] == split_char || j == length) {
-        part_end = array + j;
-        temp_length = part_end - part_start;
+    for(j = 0; ; ++j) {
+      if(j < length) {
+        LOG_DBG("STEP %zu/%zu (%c)\n", j, length, array[j]);
+      } else {
+        LOG_DBG("STEP %zu/%zu (end)\n", j, length);
+      }
+      if(j == length || array[j] == (uint8_t)split_char) {
+        temp_length = j - part_start;
 
         i += coap_set_option_header(number - current_number, temp_length,
                                     &buffer[i]);
-        memcpy(&buffer[i], part_start, temp_length);
+        if(temp_length > 0) {
+          memcpy(&buffer[i], &array[part_start], temp_length);
+        }
         i += temp_length;
 
         LOG_DBG("OPTION type %u, delta %u, len %zu, part [", number,
-                number - current_number, i);
-        LOG_DBG_COAP_STRING((const char *)part_start, temp_length);
+                number - current_number, temp_length);
+        if(temp_length > 0) {
+          LOG_DBG_COAP_STRING((const char *)&array[part_start], temp_length);
+        }
         LOG_DBG_("]\n");
-        ++j;                    /* skip the splitter */
+        if(j == length) {
+          break;
+        }
         current_number = number;
-        part_start = array + j;
+        part_start = j + 1;
       }
     }                           /* for */
   } else {
     i += coap_set_option_header(number - current_number, length, &buffer[i]);
-    memcpy(&buffer[i], array, length);
+    if(length > 0) {
+      memcpy(&buffer[i], array, length);
+    }
     i += length;
 
     LOG_DBG("OPTION type %u, delta %u, len %zu\n", number,
@@ -449,10 +459,12 @@ coap_parse_message(coap_message_t *coap_pkt, uint8_t *data, uint16_t data_len)
 {
 #define CHECK_OPTION_BOUNDARY(byte_count)                               \
   do {                                                                  \
-    if(current_option + (byte_count) > data + data_len) {               \
-      LOG_WARN("BAD REQUEST: option delta outside buffer (%u > %u)\n",  \
-               (unsigned)(current_option + (byte_count) - data),        \
-               data_len);                                               \
+    uint32_t needed_ = (uint32_t)(byte_count);                          \
+    if(needed_ > (uint32_t)data_len ||                                  \
+       current_option > data + (data_len - (uint16_t)needed_)) {        \
+      LOG_WARN("BAD REQUEST: option delta outside buffer "              \
+               "(%"PRIu32" B, len %u)\n",                               \
+               needed_, (unsigned)data_len);                            \
       return BAD_REQUEST_4_00;                                          \
     }                                                                   \
   } while (0)
@@ -779,6 +791,7 @@ coap_parse_message(coap_message_t *coap_pkt, uint8_t *data, uint16_t data_len)
   }                             /* for */
   LOG_DBG("-Done parsing-------\n");
 
+#undef CHECK_OPTION_BOUNDARY
   return NO_ERROR;
 }
 /*---------------------------------------------------------------------------*/
