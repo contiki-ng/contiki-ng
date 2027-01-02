@@ -181,8 +181,8 @@ next_real(lexer_t *lexer, const char *s)
 #endif /* DB_FEATURE_FLOATS */
 
   /* Process an integer value. */
-  if(long_value == 0 && errno != 0) {
-      return -1;
+  if(errno == ERANGE || end == s) {
+    return -1;
   }
   memcpy(lexer->value, &long_value, sizeof(long_value));
   *lexer->token = INTEGER_VALUE;
