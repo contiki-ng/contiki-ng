@@ -1369,10 +1369,10 @@ lwm2m_handler_callback(coap_message_t *request, coap_message_t *response,
   lwm2m_context_t context;
   lwm2m_object_t *object;
   lwm2m_object_instance_t *instance;
-  uint32_t bnum;
-  uint8_t bmore;
-  uint16_t bsize;
-  uint32_t boffset;
+  uint32_t bnum = 0;
+  uint8_t bmore = 0;
+  uint16_t bsize = 0;
+  uint32_t boffset = 0;
   lwm2m_status_t success;
   lwm2m_buffer_t inbuf;
   lwm2m_buffer_t outbuf;
@@ -1567,10 +1567,11 @@ lwm2m_queue_mode_request_received();
   }
 
   /* PUT/POST - e.g. write will not send in offset here - Maybe in the future? */
-  if((offset != NULL && *offset == 0) &&
-     coap_is_option(request, COAP_OPTION_BLOCK1)) {
+  if(coap_is_option(request, COAP_OPTION_BLOCK1)) {
     coap_get_header_block1(request, &bnum, &bmore, &bsize, &boffset);
-    context.offset = boffset;
+    if(offset != NULL && *offset == 0) {
+      context.offset = boffset;
+    }
   }
 
   /* This is a discovery operation */
